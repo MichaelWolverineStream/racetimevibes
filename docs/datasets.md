@@ -16,7 +16,8 @@
 
 `participants.json` holds:
 
-- **Races:** each carries its Eastern Time date `d`, its start time `u` in Unix seconds, its seed preset, its derived tags and its season (see [Season fields](#season-fields)).
+- **Races:** each carries its Eastern Time date `d`, its start time `u` in Unix seconds, its seed preset, its derived tags, its season (see [Season fields](#season-fields)) and `b`, the badges earned *again* in that race.
+  - **`b`:** (`PARTICIPANT_SCHEMA_VERSION` 23) rows `[player, badge id, count]`, one per [repeatable badge](highlights.md#badges) a racer earned again in that race. `count` is the racer's total for that badge after the race, so it is always 2 or more. `b` is present only when it is not empty. A first unlock is not in `b`: it is `players[].badges[id]`, the race index. The Inspect race page's shelf reads both (see [Inspect race](dashboard.md#inspect-race)).
 - **Badge definitions:** each carries `repeatable`.
 - **Racers:** each carries an overall rating (points, $\mu$, $\sigma$ and finishes) and one for each mode they have raced (points and finishes), badges, their current streaks and a claim to fame, plus:
   - `badge_counts`, `{badge id: times earned}`, for every [repeatable badge](highlights.md#badges) they hold;

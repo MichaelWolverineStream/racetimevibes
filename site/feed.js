@@ -535,12 +535,17 @@ const Feed = (() => {
       }
       entrants.appendChild(row);
     });
+    // Inspect race first: the full story of the race, on a page of its own.
+    const links = element("div", "feed-row__links");
+    const inspect = element("a", "feed-row__inspect", "Inspect race →");
+    inspect.href = raceHash(raceIndex);
     const link = element("a", "feed-row__external", "racetime.gg ↗");
     link.href = RACE_ROOT + race.r;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    links.append(inspect, link);
     const comments = element("div", "feed-row__comments");
-    detail.append(entrants, link, comments);
+    detail.append(entrants, links, comments);
     fillChestCells(race, entrants);
     fillRaceComments(race, comments);
     return detail;
@@ -1567,5 +1572,6 @@ const Feed = (() => {
     setTimeout(celebrate, CELEBRATION_DELAY_MS);
   }
 
-  return { init, racerResults };
+  // placePill and resultTime are shared with Inspect race, which calls them only while it renders.
+  return { init, racerResults, placePill, resultTime };
 })();

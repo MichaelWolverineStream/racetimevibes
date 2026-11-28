@@ -18,7 +18,7 @@ The page runs top to bottom:
 6. **04 The Pool Room**: the Hall of Fame, with the season champions, the awards and the Hall of Records.
 7. **05-06**: the Ladder Data panels, Primetime and Participation.
 
-Each racer also has a page with their ratings, badges, latest results, and charts (see [Racer pages](#racer-pages)). [Face Off](#face-off) is a page of its own that sets two racers side by side.
+Each racer also has a page with their ratings, badges, latest results, and charts (see [Racer pages](#racer-pages)). [Face Off](#face-off) is a page of its own that sets two racers side by side. [Inspect race](#inspect-race) is a page for one race.
 
 **While the data loads**, a panel reading "Loading racer statistics..." sits under the nav, its text near the top, and reaches past the bottom of the screen. Every section stays hidden until its data has rendered. The sections from the Top-rated banner to The Pool Room, Presets among them, then appear together in the panel's place, so nothing already on screen moves (no layout shift). The Ladder Data panels have their own data: if it arrives first, they render below the panel, out of sight. If the racer data cannot be loaded, the panel shows the error and those sections stay hidden.
 
@@ -85,7 +85,7 @@ A strip between the top-rated banner and Latest results, hidden on racer pages a
   - **Once only:** the `celebrated` key in local storage holds the newest race celebrated and the date of the featured moment, because a reload repeats the tab's "new" set. A moment shows once, and the featured one once a day.
 - **Marked rows:** on the home page, the races you entered (see [This is me](#this-is-me)). On a racer page, the races you shared with that racer, and none on your own page. In an expanded race your own entrant is marked, with your name in bold. The wash and bar sit just outside the row, bleeding into the margin like the focus entrant's, so the new-race dot and the columns keep their places.
 - **YOU chip:** on a home row you entered and did not win, the winner cell ends with "YOU" and your place pill, or "YOU DNF" or "YOU DQ". It is absent when you won or were not in the race. Its tooltip reads "You: 4th of 8", "You: DNF" or "You: DQ". It never shrinks: the winner's name gives way.
-- Each race shows its [race tags](highlights.md#race-tags). Expanding a race lists each entrant with their change in the season's rating in that race's mode: `+12`, `−9`, or `±0`, with a true minus sign and no arrow. ▲ and ▼ are for rank movement only, so a points change never looks like a rank change. The change is the entrant's season-mode points after the race minus their points before it, or minus the starting 1000 in their first race of that mode in that season. Its tooltip reads, for example, "Season 10 · Turtle Rock · Keys rating after this race: 1234". A race with no season shows no change.
+- Each race shows its [race tags](highlights.md#race-tags). Expanding a race ends with two links on one line under the entrants: **Inspect race →**, which opens [Inspect race](#inspect-race) for that race, and **racetime.gg ↗** after it. It lists each entrant with their change in the season's rating in that race's mode: `+12`, `−9`, or `±0`, with a true minus sign and no arrow. ▲ and ▼ are for rank movement only, so a points change never looks like a rank change. The change is the entrant's season-mode points after the race minus their points before it, or minus the starting 1000 in their first race of that mode in that season. Its tooltip reads, for example, "Season 10 · Turtle Rock · Keys rating after this race: 1234". A race with no season shows no change.
 - **Medal colours:** a finisher's place pill takes the colour of the [medal](definitions.md#entrants) that place earns in that race's field, and a place without a medal stays plain. The same applies to the winner shown on each race row and to the racer page's own rows.
 - **Entrant tags:** in an expanded race, each entrant's row shows the race tags that name that entrant, between the name and the finish time, in race-tag order. Each tag stands alone there, with the same label and tooltip it would have for one racer on the race row, so Upset and Photo finish appear on the winner. At phone width the CR and CPH drop to a line under the name, and the tags to a line under that, so the name keeps its width.
 - **CR and CPH** (see [Chest counts](datasets.md#chest-counts-cr-and-cph)) appear only where races are listed row by row: each finisher's row in an expanded race, and each of the racer's own rows in a racer page's [Latest results](#racer-pages).
@@ -196,6 +196,7 @@ A star, ☆, follows a racer in this browser, and ★ unfollows them. Stars sit 
   - The [Pool Room](#the-pool-room): award, podium and **Named by** marks, and your season rank.
   - The [Hall of Records](#hall-of-records): your records, steps and violin finishes.
   - [Racer pages](#racer-pages): the strip "You vs <Name>", your head-to-head row, shared races and the badge holders panel.
+  - [Inspect race](#inspect-race): your results row, the story lines naming you (your name in bold), your finish-line marker, your shelf tile and your comment's avatar.
 
 ## Presets
 
@@ -296,6 +297,7 @@ Sections 05-06 chart `race-stats.json`. [Schedule and participation metrics](dat
 - **Heading:** the top line has **← All racers** at the left, and **Follow**, with its star (see [Following](#following)), **This is me** (see [This is me](#this-is-me)), **Face off** and the **Create player card** button (see [Player card](#player-card)) at the right. **Face off** opens [Face Off](#face-off) with this racer in the red corner.
   - **← All racers**, like the browser's Back, returns to the board scrolled to where it was left, or to the top of the board when the visit began on a racer page.
   - A racer page opened from [Face Off](#face-off), such as by a corner's avatar, reads **← Face Off** instead. It steps back to the same pair as the browser's Back does, adding no history entry, so two pages never send each other back and forth. Changing the mode keeps it, and so does Back, Forward or a reload. A racer page opened from there reads **← All racers** again.
+  - A racer page opened from [Inspect race](#inspect-race) reads **← Race** and steps back to that race in the same way.
   - The back link is an outlined chip, as tall as **Face off** and with the same small capitals, in ink with a green arrow and a grey edge that turns green on hover. Face Off's **← Back** looks the same.
   - **Profile:** under it, a column 450px wide, narrowing to 320px before the stats move, holds the name and, under the name, the avatar beside a speech bubble with the racer's newest comment. The avatar and the bubble share a vertical centre, and the bubble's mode, place and race day sit under it. A comment over 80 characters is cut with "…", and hovering or tapping the bubble shows the whole comment. **↻**, right after the bubble, steps back through their older comments. A racer without comments has no bubble.
   - **Stats:** a card right of the profile, from the name's top to the panel's right edge, under the actions. A sheen crosses it once when the page opens. Its top row has Podiums, H2H Win Rate and Badges, each a label over a value. Its bottom row has Nemesis and Favourite Victim, each with their avatar and the racer's W-L against them, the Nemesis's in red and the Favourite Victim's in blue.
@@ -416,9 +418,77 @@ A page that sets two racers on one mirrored card. It computes everything in the 
 - **Phones:** at 620px and below the corners stay face to face with smaller avatars, and each bubble moves under them, chat-style, with a coloured edge at the side of its corner. The heading's actions wrap under the title, the "Most met" chips sit under the corners, the badge lists stack and nothing scrolls sideways. The nameplate's ▾ caret is hidden there.
 - **Colours:** the corners use `--corner-a` (red) and `--corner-b` (blue), their own tokens that never read as a mode. They colour fills, rings and bars only, never text, and both themes keep 3:1 against the panel.
 
+## Inspect race
+
+A page of its own for one race. It computes everything in the browser from `participants.json` and `comments.json`; the one field published for it is `races[].b`, the badges earned again in each race (see [The three files](datasets.md#the-three-files)). `site/inspect.js` and `site/inspect.css` draw it, and `leaderboard.js` owns its route.
+
+- **Route:** `#/race/<slug>`, the slug being the race's racetime.gg name without its category, such as `#/race/sunken-oldman-3577`. An unknown slug opens the board, as an unknown racer ID does. It is reached from **Inspect race →**, the first link under the entrants of every expanded race, on the home feed and on racer pages, before **racetime.gg ↗**.
+- **Page:** like racer pages, the nav, the top-rated banner and the Upcoming races strip are hidden. The browser title reads "<preset> · <date> · <site title>", or "<Mode> · …" for a race without a preset, with the date in the [viewer's time zone](#viewer-time-zone).
+- **Heading:** **← Back** at the left and **racetime.gg ↗** at the right, then the kicker, the title and the meta line.
+  - **Kicker:** the mode's dot, the mode, and the season's short label such as "Season 11 · Panda" when the race has a season.
+  - **Title:** the preset, or "<Mode> race" without one, followed by the Hardest tag when it is the hardest preset.
+  - **Meta line:** the date, as weekday, month and day, plus the year when it is not the viewer's current year, then the start hour, both in the viewer's time zone, then "18 racers, 15 finished", or "18 racers, all finished".
+  - **One colour story:** the race's mode colour takes the panel's top rule, the finish-line dots and the story's sparkles. Medals take the finish line's rings, and text keeps its usual colours.
+- **Finish line:** shown with 3 or more timed finishes, under the heading. The x axis is finish time, from the winner at the left to the last timed finisher at the right.
+  - **Markers:** a place that earns a [medal](definitions.md#entrants) in that race's field is an avatar ringed in the medal's colour. Every other finisher is a dot in the mode colour. A marker that would overlap another is lifted onto it, up to 64px, so every one stays visible.
+  - **Labels:** the winning time at the left end and the last finisher's gap, "+28:29", at the right end. After them come the DNF and DQ counts, such as "2 DNF · 1 DQ", when there are any.
+  - **Tooltip:** each marker's reads like "4th · FuriousMagic · 2:09:55 · +29:38", without the gap for the winner. On touch a tap shows it. The strip carries one summary label for screen readers.
+  - **Marks:** your marker has the green ring (see [This is me](#this-is-me)).
+- **The story:** the race in a few lines, each a sparkle bullet. The winner's line always comes first. Every line is derived from the data on the page; a number in it is set in the display face, and a racer's name links to their page.
+  - **Order:** by kind in the order of the table below, and within a kind the bigger moment first. Only 5 lines show. With more, "N more ▾" shows the rest, and focus moves to the first new line's link.
+  - **Caps:** among the first 5, at most 2 head-to-head lines (the three Rival kinds) and no racer but the winner in more than 2 lines. Every racer a line names counts, so the favourite beaten in an upset counts from the winner's line. A line a cap holds back goes under "N more".
+  - **Seed:** the rank by overall rating just before the race among the entrants, ties shared.
+  - **Rivals** need both racers to have finished, and compare only decided results: a draw counts for neither. The better-placed racer is the one who beat the other. A tie in place has no winner.
+  - **The winner's line** folds in an upset, a photo finish and a first win, so none of them has a line of its own.
+
+  | Story | Reads | When |
+  |---|---|---|
+  | Winner | "Alice won by 42 s, from seed 5" | Plain win. The gap reads "42 s", "28:29" or "1:23:11", and without finish times it is "Alice won". "Alice raced alone" with one entrant, and "Alice was the only finisher" with no second place. The seed shows only past seed 1 in a field of 4 or more. |
+  | | "Upset! Alice won with a 23% chance against Bob" | The race has an Upset tag. |
+  | | "Photo finish! Alice edged Bob by 0.42 s" | The race has a Photo finish tag and no Upset tag. |
+  | | "…, their first ladder win!" | Appended to any of the above when the race has a First win tag. |
+  | | "Nobody finished this one" | No finisher. |
+  | Record | "Alice set the Keys record: 1:16:22, 4:10 under the old one" | A Mode record, Preset record or Season record tag. The scope is the mode or the preset, and a season record adds " for Season 11 · Panda". The "under the old one" part is left out with no earlier record. Mode records come first, then preset, then season. |
+  | Top | "Alice took #1 in Season 11 · Panda" or "Alice took #1 all time" | The racer is first in the overall rating ranks after the race and was not before. The all-time line comes first. A race with no season has only the all-time line. |
+  | Rival, first win | "Alice finally beat Bob, after 6 losses" | The racer had never beaten the other and lost to them at least 5 times. |
+  | Rival, run snapped | "Alice beat Bob for the first time in 7 races" | The racer had won before, but their last 6 or more decided results against the other were losses. The number is that losing run, not counting this race. |
+  | Rival, on a preset | "Alice beat Bob on Keys for the first time, after 3 losses there" | The race has a preset and neither line above fits. The racer had never beaten the other on it and lost to them at least 3 times there. |
+  | Close | "Alice held off Bob for 3rd by 2 seconds", "… by 1 second" or "Alice beat Bob to 3rd in the same second" | Neighbours from 2nd place down, both timed, split by less than 5 seconds. The winner's photo finish is the winner's line. A smaller gap comes first. |
+  | Climb | "Alice was seeded 9th and finished 3rd" | A finisher past 1st who finished at least 4 places above their seed. The 2 biggest climbs show. |
+  | Time | "Alice's 1:16:22 is the 4th-fastest Keys yet" | The race has a preset with as many races so far as the presets table asks for. A finish time ranks 2nd to 10th among the preset's finish times through this race. Failing that, "… is the 2nd-fastest Keys of Season 11 · Panda" for 2nd or 3rd in the season. A racer who got a record tag in this race is told by that line instead. At most 2 lines, the faster rank first. |
+  | Gain | "Alice gained the most season points: +23" | The racer with the biggest gain in the race's season overall rating, shown only when that is not the winner, whose own line tells their race. Without a season it reads "…the most points" and counts all time. |
+  | Top 10 | "Alice broke into the Season 11 · Panda top 10, at #7" | The racer's overall rank after the race in the race's season is 10th or better and was not before. Without a season it reads "the all-time top 10". A new #1 has the Top line instead. The higher rank comes first. |
+  | Win milestone | "Alice's 100th ladder win" | The winner's wins through this race reach 10, 25, 50, 100, 250 or 500. |
+  | Milestone | "Alice's 50th ladder race" | The race has a Milestone tag. |
+  | Debut | "Welcome, Alice! Their first ladder race" | The racer's first race on the ladder. |
+  | Mode debut | "Alice raced Standard for the first time" | The racer had at least 10 earlier races, none in this mode. |
+  | Comeback | "Alice is back after 45 days away" | The racer's last race was 30 or more days before, by Eastern dates. The longer break comes first. |
+  | PB | "Alice set a Standard PB: 1:16:22, 4:10 faster" | A PB or Preset PB tag. It names the preset for a Preset PB. With 3 or more PBs in the race it is one line, "5 PBs: Alice, Bob and Carol". |
+  | Big field | "The biggest Standard field of Season 11 · Panda so far: 12 racers" | The race has a season and 8 or more racers, the season has at least 5 earlier races in this mode, and none had as many racers. |
+  | Head to head | "Alice and Bob met for the first time", "Alice and Bob are level at 2–2" or "Alice leads Bob 3–1 after this one" | A race of 3 or fewer entrants, for each pair among them, over all their races together through this one, with the outcome rule of [Racer statistics](#racer-statistics). |
+
+- **From this race:** the badges the race gave out, beside the story. They are the first unlocks in this race, except First Blood, which the story's first win tells as the race tags do, and the repeat earns in `races[].b`.
+  - **Tiles:** one compact badge tile per badge, rarest first by holders and then in badge-table order. Its label is the racer's name, with "2nd time" below it for a repeat, or "3 racers" when several earned it, with their names in its tooltip. A tile opens the holders panel (see [Racer pages](#racer-pages)).
+  - **Hidden** when the race gave out no badge, and the story then takes the full width. At 980px and below the shelf sits under the story.
+- **Results:** every entrant in finishing order, then those who did not finish.
+  - **Row:** the place pill, in the medal's colour as in [Latest results](#latest-results), blank for a DNF or DQ; the avatar and name; the finish time, or DNF or DQ, with the gap to the winner such as "+28:29" after it; the points; and the rank. Rows of racers who did not finish are muted.
+  - **Place pill tooltip:** "Seeded 11th by rating", the same seed the story uses.
+  - **Toggles:** two groups above the list. "Rating period" is the race's season, labelled like "Season 11 · Panda" with the full name in its tooltip, or **All time**, and is absent for a race without a season. "Rating" is **Overall** or the race's mode. They open on the season and Overall, hold across races while the page is open, and a reload resets them. A press redraws only Points and Rank, so the pressed button keeps focus.
+  - **Header:** "Points · Season 11 · Panda · Overall", or "Points · All time · Standard", naming the track the toggles pick.
+  - **Points:** the racer's change in that track in this race, +12, −9 or ±0 with a true minus sign and no arrow. The tooltip reads "Season 11 · Panda · Overall rating: 1012 → 1021". It is the points after the race minus those before it, or minus the starting 1000 in the racer's first race in that track.
+  - **Rank:** "#4", the racer's competition rank in that track after the race, among every racer rated in it. ▲N or ▼N is the movement in that rank from just before the race to just after it, and ▲ and ▼ here mean rank movement only. "NEW" shows when the racer had no rank in the track before. Their tooltips read "Season 11 · Panda · Overall rank: #7 → #4" and "New in Season 11 · Panda · Overall: #4". Two races on one day stay apart: the cut is the race, not the date.
+  - **Marks:** your row has the wash and the 3px bar, with your name in bold (see [This is me](#this-is-me)).
+- **What they said:** every comment from the race in finishing order, those who did not finish last, as speech bubbles. A racer's first comment in a race is the one used, as in Face Off. Each bubble's attribution is the racer's name, their place ("4th", "DNF" or "DQ") and, for a finisher whose comment gave a chest count, "CR · CPH" (see [Chest counts](datasets.md#chest-counts-cr-and-cph)). The section is two columns, and one at phone width. It stays hidden when nobody commented, and when `comments.json` cannot be loaded.
+- **Phones:**
+  - At 980px and below the story and the shelf stack into one column.
+  - At 620px and below the page margins shrink to 16px and the story's text is smaller. A result becomes two lines: the place pill beside the name, points and rank, with the finish time and gap under the name. The toggles stack, and the comments take one column.
+  - Nothing scrolls sideways.
+- **Motion:** each race shown plays the panel's rise, a sheen across the heading, and the finish line's markers dropping in from left to right in finishing order. A marker lifts slightly when hovered. With reduced motion none of this plays.
+- **Navigation and back links:** **← Back** steps back to where the page was opened from, as the browser's Back does and as Face Off's does, adding no history entry. Otherwise, when the page is where the visit began, it opens the board. Opened in a new tab, it loads the destination page. A racer page opened from Inspect race, such as by a name in the story or the results, reads **← Race** and steps back to the same race (see [Racer pages](#racer-pages)).
+
 ## Viewer time zone
 
-- **What follows it:** the start times in [Upcoming races](#upcoming-races) and [Latest results](#latest-results), on the home page and racer pages, and the Latest results day and month headings, including TODAY and YESTERDAY.
+- **What follows it:** the start times in [Upcoming races](#upcoming-races) and [Latest results](#latest-results), on the home page and racer pages, and the Latest results day and month headings, including TODAY and YESTERDAY. [Inspect race](#inspect-race) follows it too, in its heading's date and start hour and in its page title's date.
 - **Which zone:** the viewer's device time zone, or Eastern Time when the device names none. A race at 11 PM Eastern on Nov 14 shows at 5 AM under Nov 15 in Sweden.
 - **Everything else** stays in Eastern Time: stats, day buckets, streaks, badges, records, the featured racer and the fact of the day (see [Time](definitions.md#time)).
 - The page footer says so: "Upcoming and latest race times show in your device's time zone; everything else uses America/New_York wall-clock time."

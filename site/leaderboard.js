@@ -40,7 +40,10 @@ let renderedBoardScope = null;
 let ratingRankCache = new Map();
 let ratingRankDeltaCache = new Map();
 let seasonStandingsCache = new Map();
-let seasonModeRatingDeltaCache = null;
+// Per rating field (4-7), each entry's rating in that track just before its race (ratingBefore).
+let ratingBeforeCache = new Map();
+// A race's slug (the part of race.r after the category) to its race index, for #/race/ addresses.
+let raceIndexBySlug = new Map();
 let currentView = null;
 // window.scrollY when the board was last left for a racer page; null until then.
 let boardScrollY = null;
@@ -302,8 +305,10 @@ function validateParticipants(data) {
 function buildIndexes(data) {
   playerIndexById = new Map(data.players.map((player, index) => [player.id, index]));
   raceIndexesByPlayer = data.players.map(() => []);
+  raceIndexBySlug = new Map();
   data.races.forEach((race, raceIndex) => {
     race.e.forEach((entry) => raceIndexesByPlayer[entry[0]].push(raceIndex));
+    raceIndexBySlug.set(raceSlug(race), raceIndex);
   });
   badgeHolderCounts = new Map();
   data.players.forEach((player) => {
@@ -584,14 +589,14 @@ function ratingCategories() {
   return [ALL_MODES, ...participants.modes.filter((modeId) => modeId !== UNKNOWN_MODE)];
 }
 
-// Competition ranks as they stood at the end of `lastDate`, overall or in one mode, all time or in one season.
-// A rating only moves when its racer races, so the rating on a past date is the one after their last race by then.
-function ratingRanksThrough(modeId, lastDate, season = null) {
+// Competition ranks over the races `include(race, raceIndex)` keeps, overall or in one mode, all time or in one
+// season. A rating only moves when its racer races, so each racer's rating is the one after their last kept race.
+function ratingRanksWhere(modeId, season, include) {
   const modeIndex = modeIndexFor(modeId);
   const ratingIndex = (season === null ? 4 : 6) + (modeIndex === null ? 0 : 1);
   const ratings = new Map();
-  participants.races.forEach((race) => {
-    if (race.d > lastDate || (modeIndex !== null && race.m !== modeIndex) || !inSeason(race, season)) {
+  participants.races.forEach((race, raceIndex) => {
+    if (!include(race, raceIndex) || (modeIndex !== null && race.m !== modeIndex) || !inSeason(race, season)) {
       return;
     }
     race.e.forEach((entry) => {
@@ -601,6 +606,17 @@ function ratingRanksThrough(modeId, lastDate, season = null) {
     });
   });
   return competitionRanks(ratings);
+}
+
+// Competition ranks as they stood at the end of `lastDate`.
+function ratingRanksThrough(modeId, lastDate, season = null) {
+  return ratingRanksWhere(modeId, season, (race) => race.d <= lastDate);
+}
+
+// Competition ranks just after race `raceIndex`, or just before it when `inclusive` is false. Races are in
+// start order, so the cut is by position: two races on one day stay apart.
+function ratingRanksAtRace(modeId, raceIndex, season, { inclusive }) {
+  return ratingRanksWhere(modeId, season, (race, index) => (inclusive ? index <= raceIndex : index < raceIndex));
 }
 
 // Positive when the racer climbed the rating ranks, overall or in one mode, over the last 7 days; "new" if they had no rating then.
@@ -627,24 +643,41 @@ function ratingRankDeltas(modeId = ALL_MODES, season = null) {
   return deltas;
 }
 
-// Change in the entry's season rating in the race's own mode; a racer's first race of a mode in a season counts from the starting rating.
-// Null for a race outside every season.
-function seasonModeRatingDelta(raceIndex, entryIndex) {
-  if (!seasonModeRatingDeltaCache) {
+// The rating an entry's racer held in one track just before the race. The field names the track, as in the
+// entry: 4 overall, 5 the race's mode, 6 the race's season, 7 that season in the race's mode. A racer's first
+// race in a track starts from the base rating. Null for a season track outside every season.
+function ratingBefore(raceIndex, entryIndex, field) {
+  if (!ratingBeforeCache.has(field)) {
+    const byMode = field === 5 || field === 7;
+    const bySeason = field >= 6;
     const last = new Map();
-    seasonModeRatingDeltaCache = participants.races.map((race) =>
-      race.e.map((entry) => {
-        if (race.s === undefined) {
-          return null;
-        }
-        const key = `${race.s}:${race.m}:${entry[0]}`;
-        const previous = last.get(key);
-        last.set(key, entry[7]);
-        return entry[7] - (previous === undefined ? participants.rating.base : previous);
-      }),
+    ratingBeforeCache.set(
+      field,
+      participants.races.map((race) =>
+        race.e.map((entry) => {
+          if (typeof entry[field] !== "number") {
+            return null;
+          }
+          const key = `${bySeason ? race.s : ""}:${byMode ? race.m : ""}:${entry[0]}`;
+          const previous = last.get(key);
+          last.set(key, entry[field]);
+          return previous ?? participants.rating.base;
+        }),
+      ),
     );
   }
-  return seasonModeRatingDeltaCache[raceIndex][entryIndex];
+  return ratingBeforeCache.get(field)[raceIndex][entryIndex];
+}
+
+// The entry's change in one track (ratingBefore's fields) in its race; null where ratingBefore is.
+function ratingDelta(raceIndex, entryIndex, field) {
+  const before = ratingBefore(raceIndex, entryIndex, field);
+  return before === null ? null : participants.races[raceIndex].e[entryIndex][field] - before;
+}
+
+// Change in the entry's season rating in the race's own mode; null for a race outside every season.
+function seasonModeRatingDelta(raceIndex, entryIndex) {
+  return ratingDelta(raceIndex, entryIndex, 7);
 }
 
 function lastRaceDate(playerIndex, modeIndex) {
@@ -853,6 +886,15 @@ function shiftIsoDate(isoDate, days) {
 // The last `days` calendar days, counting today.
 function daysAgoCutoff(days) {
   return shiftIsoDate(todayInZone(), -(days - 1));
+}
+
+// A race's slug: race.r without its category, "sunken-oldman-3577" for "alttpr-ladder/sunken-oldman-3577".
+function raceSlug(race) {
+  return race.r.slice(race.r.indexOf("/") + 1);
+}
+
+function raceHash(raceIndex) {
+  return `#/race/${encodeURIComponent(raceSlug(participants.races[raceIndex]))}`;
 }
 
 function playerHash(playerId, modeId) {
@@ -1495,9 +1537,13 @@ function renderPlayerView(playerIndex) {
   );
 }
 
-// The page the hash names: a racer page, Face Off, or null for the board and its section anchors.
+// The page the hash names: a racer page, Face Off, a race, or null for the board and its section anchors.
 function parseRoute() {
   const hash = window.location.hash;
+  const race = /^#\/race\/([^/]+)$/.exec(hash);
+  if (race) {
+    return { kind: "race", slug: decodeURIComponent(race[1]) };
+  }
   const player = /^#\/player\/([^/]+)(?:\/([^/]+))?$/.exec(hash);
   if (player) {
     return {
@@ -1566,6 +1612,7 @@ function showPlayer(playerIndex, modeId, isInitial, origin) {
     boardScrollY = window.scrollY;
   }
   leaveFaceOff();
+  leaveRace();
   document.body.classList.add("viewing-player");
   document.querySelector("#player-view").hidden = false;
   document.querySelector("#player-faceoff").href = faceoffHash(participants.players[playerIndex].id);
@@ -1581,13 +1628,16 @@ function showPlayer(playerIndex, modeId, isInitial, origin) {
   renderRacerRating(playerIndex);
 }
 
-// A racer page reached from Face Off reads ← Face Off and steps back to it (bindBackLinks); one reached any
-// other way reads ← All racers, a link to the board.
+// The origins a racer page steps back to (bindBackLinks), with the back link's label for each.
+const STEP_BACK_LABELS = { faceoff: "Face Off", race: "Race" };
+
+// A racer page reached from Face Off or a race reads ← Face Off or ← Race and steps back to it
+// (bindBackLinks); one reached any other way reads ← All racers, a link to the board.
 function setPlayerBack(origin) {
-  const fromFaceOff = origin?.kind === "faceoff";
+  const label = STEP_BACK_LABELS[origin?.kind];
   const link = document.querySelector("#player-back");
-  link.href = fromFaceOff ? origin.hash : "#leaderboard";
-  link.querySelector(".back-link__label").textContent = fromFaceOff ? "Face Off" : "All racers";
+  link.href = label ? origin.hash : "#leaderboard";
+  link.querySelector(".back-link__label").textContent = label ?? "All racers";
 }
 
 // The pair's corners are player indexes, or null for an empty corner. origin is the view this history entry
@@ -1601,6 +1651,7 @@ function showFaceOff(playerIndexA, playerIndexB, isInitial, origin) {
   document.querySelector("#faceoff-back").href = origin?.hash ?? "./";
   document.body.classList.remove("viewing-player");
   document.querySelector("#player-view").hidden = true;
+  leaveRace();
   document.body.classList.add("viewing-faceoff");
   document.querySelector("#faceoff-view").hidden = false;
   document.querySelector(".section-nav__faceoff").setAttribute("aria-current", "page");
@@ -1628,17 +1679,55 @@ function leaveFaceOff() {
   }
 }
 
+// A race on a page of its own (Inspect race). origin is the view this history entry was reached from
+// (entryOrigin): ← Back steps back to it, or opens the board when there is none.
+function showRace(raceIndex, isInitial, origin) {
+  const wasSameRace = currentView?.kind === "race" && currentView.index === raceIndex;
+  if (!isInitial && currentView?.kind === "leaderboard") {
+    boardScrollY = window.scrollY;
+  }
+  // The href names the destination for a new tab; a plain click is handled in bindBackLinks.
+  document.querySelector("#race-back").href = origin?.hash ?? "./";
+  document.body.classList.remove("viewing-player");
+  document.querySelector("#player-view").hidden = true;
+  leaveFaceOff();
+  document.body.classList.add("viewing-race");
+  document.querySelector("#race-view").hidden = false;
+  const race = participants.races[raceIndex];
+  const preset = race.p === null || race.p === undefined ? modeLabel(participants.modes[race.m]) : participants.presets[race.p].n;
+  // The date is the viewer's, as the page's own heading shows it.
+  document.title = `${preset} \u00B7 ${formatRaceDate(viewerDateHour(race.u).date)} \u00B7 ${BASE_TITLE}`;
+  if (!wasSameRace && typeof Inspect !== "undefined") {
+    runFeature("Inspect.render", () => Inspect.render(raceIndex));
+  }
+  if (!isInitial && !wasSameRace) {
+    focusHeading("#race-title");
+  }
+  currentView = { kind: "race", index: raceIndex };
+}
+
+// Every other view clears the race page.
+function leaveRace() {
+  document.body.classList.remove("viewing-race");
+  document.querySelector("#race-view").hidden = true;
+  if (typeof Inspect !== "undefined") {
+    runFeature("Inspect.hide", () => Inspect.hide());
+  }
+}
+
 // toTop is the masthead's mark (openBoard): the top of the page from any view, with focus left on the mark.
 function showLeaderboard(isInitial, toTop = false) {
   const wasPlayer = currentView && currentView.kind === "player";
   const wasFaceOff = currentView && currentView.kind === "faceoff";
+  const wasRace = currentView && currentView.kind === "race";
   document.body.classList.remove("viewing-player");
   document.querySelector("#player-view").hidden = true;
   leaveFaceOff();
+  leaveRace();
   document.title = BASE_TITLE;
   if (toTop) {
     window.scrollTo(0, 0);
-  } else if (!isInitial && wasPlayer) {
+  } else if (!isInitial && (wasPlayer || wasRace)) {
     returnToBoard();
   } else if (!isInitial && wasFaceOff) {
     scrollToSection();
@@ -1682,7 +1771,13 @@ function route(isInitial, { toTop = false } = {}) {
     showFaceOff(indexA, indexB === indexA ? null : indexB, isInitial, origin);
     return;
   }
-  const playerIndex = target ? playerIndexById.get(target.id) : undefined;
+  // An unknown race falls back to the board, as an unknown racer does.
+  const raceIndex = target?.kind === "race" ? raceIndexBySlug.get(target.slug) : undefined;
+  if (raceIndex !== undefined) {
+    showRace(raceIndex, isInitial, origin);
+    return;
+  }
+  const playerIndex = target?.kind === "player" ? playerIndexById.get(target.id) : undefined;
   if (target && playerIndex !== undefined) {
     const mode = participants.modes.includes(target.mode) ? target.mode : ALL_MODES;
     showPlayer(playerIndex, mode, isInitial, origin);
@@ -1719,6 +1814,9 @@ function viewOrigin(view) {
   if (view.kind === "faceoff") {
     return { kind: "faceoff", hash: view.hash };
   }
+  if (view.kind === "race") {
+    return { kind: "race", hash: raceHash(view.index) };
+  }
   return { kind: "board" };
 }
 
@@ -1728,19 +1826,22 @@ function isPlainClick(event) {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
-// Face Off's ← Back and a racer page's ← Face Off step back through history when their entry has an origin
-// (entryOrigin), so they never add an entry and never loop. Face Off opened at the start of the visit has
-// nothing to step back to, so its ← Back opens the board. ← All racers stays a plain link to the board.
+// Face Off's and a race's ← Back, and a racer page's ← Face Off and ← Race, step back through history when
+// their entry has an origin (entryOrigin), so they never add an entry and never loop. Face Off or a race
+// opened at the start of the visit has nothing to step back to, so its ← Back opens the board. ← All racers
+// stays a plain link to the board.
 function bindBackLinks() {
-  document.querySelector("#faceoff-back").addEventListener("click", (event) => {
-    if (history.state?.origin) {
-      stepBack(event);
-    } else {
-      openBoard(event, { toTop: false });
-    }
+  ["#faceoff-back", "#race-back"].forEach((selector) => {
+    document.querySelector(selector).addEventListener("click", (event) => {
+      if (history.state?.origin) {
+        stepBack(event);
+      } else {
+        openBoard(event, { toTop: false });
+      }
+    });
   });
   document.querySelector("#player-back").addEventListener("click", (event) => {
-    if (history.state?.origin?.kind === "faceoff") {
+    if (STEP_BACK_LABELS[history.state?.origin?.kind]) {
       stepBack(event);
     }
   });
@@ -1861,7 +1962,7 @@ async function loadParticipants() {
     ratingRankCache = new Map();
     ratingRankDeltaCache = new Map();
     seasonStandingsCache = new Map();
-    seasonModeRatingDeltaCache = null;
+    ratingBeforeCache = new Map();
     leaderboardState.season = currentSeason();
 
     bindFilter("#leaderboard-search", leaderboardState, renderLeaderboard);

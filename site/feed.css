@@ -508,6 +508,28 @@
   font-size: var(--text-xs);
 }
 
+/* Inspect race and racetime.gg share one line under the entrants, where the racetime.gg link always sat. */
+.feed-row__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  align-items: baseline;
+}
+
+.feed-row__inspect {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+}
+
+.feed-row__inspect:hover {
+  text-decoration: underline;
+}
+
 .feed-row__external {
   display: inline-block;
   margin-top: 8px;

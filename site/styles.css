@@ -1460,6 +1460,18 @@ body.viewing-player #leaderboard {
   display: none;
 }
 
+body.viewing-race .section-nav,
+body.viewing-race #load-status,
+body.viewing-race #dashboard,
+body.viewing-race #top-rated,
+body.viewing-race #upcoming,
+body.viewing-race #updates,
+body.viewing-race #presets,
+body.viewing-race #pool-room,
+body.viewing-race #leaderboard {
+  display: none;
+}
+
 /* Face Off keeps the nav, where its pill marks the page as current. */
 body.viewing-faceoff #load-status,
 body.viewing-faceoff #dashboard,
@@ -1473,7 +1485,8 @@ body.viewing-faceoff #leaderboard {
 }
 
 .player-view,
-.faceoff-view {
+.faceoff-view,
+.race-view {
   margin-top: 32px;
 }
 

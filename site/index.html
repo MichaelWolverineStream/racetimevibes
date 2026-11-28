@@ -5,23 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#12634a">
     <meta name="description" content="Stats don't lie - but chickens might.">
-    <meta name="app-version" content="0177638908bf">
+    <meta name="app-version" content="3429c86f267d">
     <link rel="icon" href="assets/alttpr-ladder.png" type="image/png">
     <link rel="preload" href="assets/fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="assets/fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
-    <script src="theme.js?v=0177638908bf"></script>
-    <link rel="stylesheet" href="styles.css?v=0177638908bf">
-    <link rel="stylesheet" href="ui.css?v=0177638908bf">
-    <link rel="stylesheet" href="feed.css?v=0177638908bf">
-    <link rel="stylesheet" href="top-rated.css?v=0177638908bf">
-    <link rel="stylesheet" href="upcoming.css?v=0177638908bf">
-    <link rel="stylesheet" href="pool-room.css?v=0177638908bf">
-    <link rel="stylesheet" href="records.css?v=0177638908bf">
-    <link rel="stylesheet" href="presets.css?v=0177638908bf">
-    <link rel="stylesheet" href="racer-extras.css?v=0177638908bf">
-    <link rel="stylesheet" href="share-card.css?v=0177638908bf">
-    <link rel="stylesheet" href="faceoff.css?v=0177638908bf">
-    <link rel="stylesheet" href="easter-eggs.css?v=0177638908bf">
+    <script src="theme.js?v=3429c86f267d"></script>
+    <link rel="stylesheet" href="styles.css?v=3429c86f267d">
+    <link rel="stylesheet" href="ui.css?v=3429c86f267d">
+    <link rel="stylesheet" href="feed.css?v=3429c86f267d">
+    <link rel="stylesheet" href="top-rated.css?v=3429c86f267d">
+    <link rel="stylesheet" href="upcoming.css?v=3429c86f267d">
+    <link rel="stylesheet" href="pool-room.css?v=3429c86f267d">
+    <link rel="stylesheet" href="records.css?v=3429c86f267d">
+    <link rel="stylesheet" href="presets.css?v=3429c86f267d">
+    <link rel="stylesheet" href="racer-extras.css?v=3429c86f267d">
+    <link rel="stylesheet" href="share-card.css?v=3429c86f267d">
+    <link rel="stylesheet" href="faceoff.css?v=3429c86f267d">
+    <link rel="stylesheet" href="inspect.css?v=3429c86f267d">
+    <link rel="stylesheet" href="easter-eggs.css?v=3429c86f267d">
     <title>ALTTPR Step Ladder Racer Dashboard</title>
   </head>
   <body>
@@ -451,6 +452,20 @@
           <div id="faceoff-card" class="faceoff"></div>
         </article>
       </section>
+      <section id="race-view" class="race-view" hidden aria-labelledby="race-title">
+        <article class="chart-panel chart-panel--race">
+          <header class="panel-heading race-heading">
+            <div class="race-heading__links">
+              <a id="race-back" class="back-link" href="./"><span class="back-link__arrow" aria-hidden="true">&larr;</span><span class="back-link__label">Back</span></a>
+              <a id="race-external" class="race-heading__external" href="https://racetime.gg/" target="_blank" rel="noopener noreferrer">racetime.gg ↗</a>
+            </div>
+            <p id="race-kicker" class="panel-index race-heading__kicker"></p>
+            <h2 id="race-title" tabindex="-1">Race</h2>
+            <p id="race-meta" class="race-heading__meta"></p>
+          </header>
+          <div id="race-card" class="race-card"></div>
+        </article>
+      </section>
     </main>
 
     <footer>
@@ -470,22 +485,23 @@
     </footer>
 
     <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
-    <script src="app.js?v=0177638908bf" defer></script>
-    <script src="racer-charts.js?v=0177638908bf" defer></script>
-    <script src="store.js?v=0177638908bf" defer></script>
-    <script src="ui.js?v=0177638908bf" defer></script>
-    <script src="top-rated.js?v=0177638908bf" defer></script>
-    <script src="upcoming.js?v=0177638908bf" defer></script>
-    <script src="feed.js?v=0177638908bf" defer></script>
-    <script src="pool-room.js?v=0177638908bf" defer></script>
-    <script src="records.js?v=0177638908bf" defer></script>
-    <script src="presets.js?v=0177638908bf" defer></script>
-    <script src="racer-extras.js?v=0177638908bf" defer></script>
-    <script src="share-card.js?v=0177638908bf" defer></script>
-    <script src="faceoff.js?v=0177638908bf" defer></script>
-    <script src="easter-eggs.js?v=0177638908bf" defer></script>
-    <script src="leaderboard.js?v=0177638908bf" defer></script>
-    <script src="version-check.js?v=0177638908bf" defer></script>
-    <script src="visitor-counter.js?v=0177638908bf" defer></script>
+    <script src="app.js?v=3429c86f267d" defer></script>
+    <script src="racer-charts.js?v=3429c86f267d" defer></script>
+    <script src="store.js?v=3429c86f267d" defer></script>
+    <script src="ui.js?v=3429c86f267d" defer></script>
+    <script src="top-rated.js?v=3429c86f267d" defer></script>
+    <script src="upcoming.js?v=3429c86f267d" defer></script>
+    <script src="feed.js?v=3429c86f267d" defer></script>
+    <script src="pool-room.js?v=3429c86f267d" defer></script>
+    <script src="records.js?v=3429c86f267d" defer></script>
+    <script src="presets.js?v=3429c86f267d" defer></script>
+    <script src="racer-extras.js?v=3429c86f267d" defer></script>
+    <script src="share-card.js?v=3429c86f267d" defer></script>
+    <script src="faceoff.js?v=3429c86f267d" defer></script>
+    <script src="easter-eggs.js?v=3429c86f267d" defer></script>
+    <script src="inspect.js?v=3429c86f267d" defer></script>
+    <script src="leaderboard.js?v=3429c86f267d" defer></script>
+    <script src="version-check.js?v=3429c86f267d" defer></script>
+    <script src="visitor-counter.js?v=3429c86f267d" defer></script>
   </body>
 </html>
