@@ -1,4 +1,4 @@
-const PARTICIPANT_SCHEMA_VERSION = 22;
+const PARTICIPANT_SCHEMA_VERSION = 23;
 // Must match BIO_MAX_LENGTH in scripts/featured.py, in code points as Python counts them.
 const FEATURED_BIO_MAX_LENGTH = 160;
 // Medal names, best first. Must match MEDALS in scripts/highlights.py and the .medal-count--* and .rank-badge--* classes in styles.css.

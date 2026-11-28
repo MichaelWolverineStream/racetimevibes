@@ -1166,6 +1166,24 @@ class CommittedParticipantDataTests(unittest.TestCase):
             (REPO_ROOT / "site" / "data" / "race-stats.json").read_text(encoding="utf-8")
         )
 
+    def test_repeat_entries_match_badge_counts(self):
+        repeatable = {badge.id for badge in highlights.BADGES if badge.repeatable}
+        found = {}
+        for index, race_row in enumerate(self.participants["races"]):
+            for player, badge, count in race_row.get("b", []):
+                self.assertIn(badge, repeatable)
+                found.setdefault((player, badge), []).append((index, count))
+        for player_index, player in enumerate(self.participants["players"]):
+            for badge in repeatable:
+                total = player["badge_counts"].get(badge, 0)
+                entries = found.pop((player_index, badge), [])
+                self.assertEqual(len(entries), max(total - 1, 0), (player_index, badge))
+                self.assertEqual([c for _, c in entries], list(range(2, total + 1)))
+                first = player["badges"].get(badge)
+                for race_index, _ in entries:
+                    self.assertGreater(race_index, first)
+        self.assertEqual(found, {})
+
     def test_reconciles_with_the_dashboard_dataset(self):
         source = self.stats["source"]
         diagnostics = self.participants["diagnostics"]
@@ -1528,7 +1546,7 @@ class CommittedParticipantDataTests(unittest.TestCase):
             for fields in player["mode_ratings"].values():
                 self.assertEqual(set(fields), mode_rating_keys)
         required_race_keys = {"r", "m", "d", "u", "n", "p", "e"}
-        allowed_race_keys = required_race_keys | {"s", "t"}
+        allowed_race_keys = required_race_keys | {"s", "t", "b"}
         for race_row in self.participants["races"]:
             self.assertTrue(required_race_keys <= set(race_row) <= allowed_race_keys)
         leaderboard_row_keys = {

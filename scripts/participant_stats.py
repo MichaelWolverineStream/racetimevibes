@@ -36,7 +36,7 @@ except ImportError:
     import season_ratings
 
 
-PARTICIPANT_SCHEMA_VERSION = 22
+PARTICIPANT_SCHEMA_VERSION = 23
 # At least two days of runway even at one slot an hour, so a page built up to two hours
 # earlier still has races to show.
 UPCOMING_SLOTS = 48
@@ -552,6 +552,8 @@ def build_participant_payload(
             race_row["s"] = assignment.seasons[index]
         if derived["race_tags"][index]:
             race_row["t"] = derived["race_tags"][index]
+        if derived["race_repeats"][index]:
+            race_row["b"] = derived["race_repeats"][index]
         races.append(race_row)
 
     leaderboards = _leaderboards(races, players, modes, mode_index)

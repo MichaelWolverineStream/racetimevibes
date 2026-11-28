@@ -678,6 +678,25 @@ class BadgeTests(unittest.TestCase):
             tags_of(result, 2, "badge"), [["badge", 0, "hat_trick"], ["badge", 1, "bridesmaid"]]
         )
 
+    def test_a_repeat_of_a_counter_badge_is_listed_on_its_race(self):
+        result = run([duel(0, 1)] * 6)
+        repeats = result["race_repeats"]
+        self.assertEqual(len(repeats), 6)
+        self.assertEqual([r for r in repeats[5] if r[1] == "hat_trick"], [[0, "hat_trick", 2]])
+        self.assertEqual([r for race in repeats[:5] for r in race if r[1] == "hat_trick"], [])
+        self.assertEqual(result["players"][0]["badge_counts"]["hat_trick"], 2)
+
+    def test_a_repeat_of_a_one_race_badge_is_listed_once(self):
+        result = run([duel(0, 1, margin=1.0), duel(0, 1, margin=1.0)])
+        self.assertEqual(result["race_repeats"][0], [])
+        self.assertEqual([r for r in result["race_repeats"][1] if r[1] == "sniper"], [[0, "sniper", 2]])
+        self.assertEqual([r for r in result["race_repeats"][0] if r[1] == "sniper"], [])
+
+    def test_a_first_unlock_is_not_a_repeat(self):
+        result = run([duel(0, 1)] * 3)
+        hat_tricks = [r for race in result["race_repeats"] for r in race if r[1] == "hat_trick"]
+        self.assertEqual(hat_tricks, [])
+
     def test_hat_trick_needs_consecutive_wins(self):
         result = run([duel(0, 1), duel(0, 1), duel(1, 0), duel(0, 1)])
         self.assertNotIn("hat_trick", result["players"][0]["badges"])

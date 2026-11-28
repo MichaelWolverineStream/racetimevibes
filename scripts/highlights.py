@@ -973,6 +973,7 @@ def compute(
     granted = granted or {}
     states: dict[int, _Player] = {}
     race_tags: list[list[list[Any]]] = []
+    race_repeats: list[list[list[Any]]] = []
     mode_best: dict[int, int] = {}
     mode_steps: dict[int, list[list[Any]]] = {m: [] for m in range(len(modes))}
     photos: list[list[Any]] = []
@@ -1029,6 +1030,7 @@ def compute(
         runner_up = next((e for e in entries if e[1] == 2 and _is_finisher(e[1], e[2])), None)
 
         tags: dict[str, list[list[Any]]] = {kind: [] for kind in TAG_KINDS}
+        repeats: list[list[Any]] = []
 
         # Mode record: the race's fastest time against the mode record.
         timed = [e for e in entries if _is_finisher(e[1], e[2]) and e[3] is not None]
@@ -1305,6 +1307,8 @@ def compute(
                     continue
                 if badge.repeatable:
                     state.badge_counts[badge.id] += 1
+                    if held:
+                        repeats.append([player, badge.id, state.badge_counts[badge.id]])
                 if not held:
                     state.badges[badge.id] = ri
                     if badge.id != "first_blood":
@@ -1341,6 +1345,7 @@ def compute(
         for tag in flat:
             tag_counts[tag[0]] += 1
         race_tags.append(flat)
+        race_repeats.append(repeats)
 
     # An entrance run that missed a day (week) by the newest race is over, so its badge
     # progress shows 0 rather than the run as it last stood.
@@ -1438,6 +1443,7 @@ def compute(
 
     result = {
         "race_tags": race_tags,
+        "race_repeats": race_repeats,
         "players": player_out,
         "badges": [
             {
