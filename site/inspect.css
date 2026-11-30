@@ -549,4 +549,9 @@
   .race-strip__podium {
     transition: none;
   }
+
+  .race-strip__finisher:hover,
+  .race-strip__podium:hover {
+    scale: none;
+  }
 }

@@ -166,6 +166,9 @@ const Inspect = (() => {
       finished: isFinisher(entry),
     }));
     const finishers = entries.filter((item) => item.finished).sort((a, b) => a.place - b.place);
+    // An anonymous entrant counts in the field, but their result isn't published, so only identified entrants
+    // count as not finishing.
+    const unfinished = entries.length - finishers.length;
     // Lobby ranks rank the entrants by their overall rating just before the race, ties sharing a rank.
     const lobbyRanks = competitionRanks(new Map(entries.map((item) => [item.player, ratingBefore(raceIndex, item.entryIndex, 4)])));
     // The races on this race's preset through this one, oldest first; none without a preset.
@@ -184,6 +187,7 @@ const Inspect = (() => {
       preset: presetName(race),
       entries,
       finishers,
+      unfinished,
       timed: finishers.filter((item) => item.seconds !== null),
       winner: finishers.find((item) => item.place === 1) ?? null,
       lobbyRanks,
@@ -435,7 +439,9 @@ const Inspect = (() => {
       .map((item) =>
         story("climb", climb(item), [
           P(item.player),
-          ` climbed from lobby rank ${lobbyRanks.get(item.player)} to `,
+          " climbed from lobby rank ",
+          N(String(lobbyRanks.get(item.player))),
+          " to ",
           N(ordinal(item.place)),
         ]),
       );
@@ -721,9 +727,8 @@ const Inspect = (() => {
 
   // A seed that beat the field: half or more didn't finish, or the slowest winning time on the preset yet.
   function toughSeedStory(context) {
-    const { race, finishers, winner, preset, presetRaces } = context;
-    const out = race.n - finishers.length;
-    const dnfs = race.n >= TOUGH_SEED_MIN_FIELD && finishers.length > 0 && out * 2 >= race.n;
+    const { race, finishers, unfinished, winner, preset, presetRaces } = context;
+    const dnfs = race.n >= TOUGH_SEED_MIN_FIELD && finishers.length > 0 && unfinished * 2 >= race.n;
     let slowest = false;
     if (winner && winner.seconds !== null && presetRaces.length >= participants.preset_min_races) {
       const earlierWins = presetRaces
@@ -735,10 +740,10 @@ const Inspect = (() => {
     }
     const parts = ["A tough seed: "];
     if (dnfs) {
-      parts.push(N(`${out} of ${race.n}`), " didn’t finish");
+      parts.push(N(`${unfinished} of ${race.n}`), " didn’t finish");
     }
     if (dnfs && slowest) {
-      parts.push(`, and the slowest ${preset} win yet: `, N(formatDuration(winner.seconds)));
+      parts.push(`, and the slowest ${preset} win yet, `, N(formatDuration(winner.seconds)));
     } else if (slowest) {
       parts.push(`the slowest ${preset} win yet, `, N(formatDuration(winner.seconds)));
     }
@@ -846,30 +851,36 @@ const Inspect = (() => {
     const title = element("h3", "race-subheading", "The story");
     title.id = "race-story-title";
     const list = element("ul", "race-story__list");
-    const shown = [];
-    const rest = [];
+    const stories = allStories(context);
+    const picked = new Set();
     let pairs = 0;
     let winnerExtras = 0;
     const mentions = new Map();
     const winner = context.winner ? context.winner.player : null;
-    allStories(context).forEach((item) => {
+    stories.forEach((item) => {
       const isPair = PAIR_KINDS.has(item.kind);
       const crowded = item.players.some((player) => player !== winner && (mentions.get(player) ?? 0) >= RACER_STORIES_SHOWN);
       const winnerExtra = winner !== null && !WINNER_HEADLINES.has(item.kind) && item.players.includes(winner);
       if (
-        shown.length < STORIES_SHOWN &&
+        picked.size < STORIES_SHOWN &&
         !(isPair && pairs >= PAIR_STORIES_SHOWN) &&
         !crowded &&
         !(winnerExtra && winnerExtras >= WINNER_STORIES_SHOWN)
       ) {
-        shown.push(item);
+        picked.add(item);
         pairs += isPair ? 1 : 0;
         winnerExtras += winnerExtra ? 1 : 0;
         new Set(item.players).forEach((player) => mentions.set(player, (mentions.get(player) ?? 0) + 1));
-      } else {
-        rest.push(item);
       }
     });
+    // The caps only make room for other lines: while the first STORIES_SHOWN have room, the lines they held
+    // back show too, in story order.
+    stories
+      .filter((item) => !picked.has(item))
+      .slice(0, STORIES_SHOWN - picked.size)
+      .forEach((item) => picked.add(item));
+    const shown = stories.filter((item) => picked.has(item));
+    const rest = stories.filter((item) => !picked.has(item));
     shown.forEach((item) => list.appendChild(storyItem(item)));
     section.append(title, list);
     if (rest.length) {
@@ -1259,7 +1270,7 @@ const Inspect = (() => {
   // ---- The page ----
 
   function fillHeading(context) {
-    const { race, mode, preset, finishers } = context;
+    const { race, mode, preset, unfinished } = context;
     const kicker = document.getElementById("race-kicker");
     kicker.replaceChildren(UI.modeDot(mode), element("span", null, race.s === undefined ? modeLabel(mode) : `${modeLabel(mode)} · ${seasonLabel(race.s)}`));
     const title = document.getElementById("race-title");
@@ -1271,7 +1282,7 @@ const Inspect = (() => {
     const day = new Date(`${start.date}T00:00:00Z`);
     const thisYear = viewerDateHour(Date.now() / 1000).date.slice(0, 4);
     const date = (start.date.startsWith(thisYear) ? dateFormatter : datedYearFormatter).format(day);
-    const finished = finishers.length === race.n ? "all finished" : `${finishers.length} finished`;
+    const finished = unfinished === 0 ? "all finished" : `${race.n - unfinished} finished`;
     document.getElementById("race-meta").textContent = `${date} · ${fullHour(start.hour)} · ${race.n} racers, ${finished}`;
     document.getElementById("race-external").href = RACE_ROOT + race.r;
   }
