@@ -513,26 +513,115 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
-  align-items: baseline;
+  align-items: center;
+  margin-top: 10px;
 }
 
+/* Inspect race is a pill like the nav's Face Off: the brand fill, a gold edge, the display face, the race's mode
+   dot and a sheen. */
 .feed-row__inspect {
-  display: inline-block;
-  margin-top: 8px;
-  color: var(--accent);
-  font-size: var(--text-xs);
-  font-weight: 800;
-  letter-spacing: var(--label-tracking);
+  position: relative;
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  overflow: hidden;
+  padding: 4px 14px 4px 12px;
+  border: 2px solid var(--gold);
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--brand-fill), var(--brand-fill-strong));
+  color: var(--on-brand);
+  font-family: var(--display);
+  font-size: var(--text-md);
+  text-decoration: none;
   text-transform: uppercase;
+  white-space: nowrap;
+  transition:
+    transform 120ms ease-out,
+    box-shadow 120ms ease-out;
 }
 
+/* The global a:hover turns link text green, which would sink into the fill, so the colour is restated. */
 .feed-row__inspect:hover {
-  text-decoration: underline;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--shadow-color) 35%, transparent);
+  color: var(--on-brand);
+}
+
+/* The mode's green would otherwise sink into the green fill. */
+.feed-row__inspect .ui-mode-dot {
+  box-shadow: 0 0 0 1.5px var(--on-brand);
+}
+
+.feed-row__inspect-arrow {
+  display: inline-block;
+  transition: transform 120ms ease-out;
+}
+
+.feed-row__inspect:hover .feed-row__inspect-arrow {
+  transform: translateX(3px);
+}
+
+/* The detail is display: none while the row is closed, and showing it restarts the animation, so the sheen
+   crosses once each time the row opens, with no script. With the sheen 2.5 times the pill's width, 200% parks
+   it off the left edge and -100% off the right. */
+.feed-row__inspect::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 70%, transparent) 50%, transparent 60%) no-repeat 200% 0 / 250% 100%;
+  pointer-events: none;
+  content: "";
+  animation: feed-inspect-shine 1100ms 250ms ease-out both;
+}
+
+@keyframes feed-inspect-shine {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* A second sheen crosses on hover, on its own layer: the opening sheen's animation holds the ::after background,
+   and an animation outranks a transition. Only the hover rule carries the transition, so the sheen sweeps on
+   the way in and snaps back, unseen, on the way out. */
+.feed-row__inspect::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 70%, transparent) 50%, transparent 60%) no-repeat 200% 0 / 250% 100%;
+  pointer-events: none;
+  content: "";
+}
+
+.feed-row__inspect:hover::before {
+  background-position: -100% 0;
+  transition: background-position 700ms ease-out;
+}
+
+/* Reduced motion: both sheens stay parked off the pill, and the pill neither lifts nor slides its arrow. This
+   block sits after the rules it overrides, so it wins at equal specificity. */
+@media (prefers-reduced-motion: reduce) {
+  .feed-row__inspect,
+  .feed-row__inspect-arrow {
+    transition: none;
+  }
+
+  .feed-row__inspect::after {
+    animation: none;
+  }
+
+  .feed-row__inspect:hover,
+  .feed-row__inspect:hover .feed-row__inspect-arrow {
+    transform: none;
+  }
+
+  .feed-row__inspect:hover::before {
+    background-position: 200% 0;
+  }
 }
 
 .feed-row__external {
   display: inline-block;
-  margin-top: 8px;
   color: var(--accent);
   font-size: var(--text-xs);
   font-weight: 800;

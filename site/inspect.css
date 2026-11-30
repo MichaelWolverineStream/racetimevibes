@@ -1,5 +1,5 @@
 /* Inspect race (docs/dashboard.md › Inspect race). One colour story: inspect.js sets --race-mode to the race's
-   mode colour, which takes the panel's top rule, the finish-line dots and the story's sparkles. Medals take the
+   mode colour, which takes the panel's top rule, the finish-line ticks and the story's sparkles. Medals take the
    podium, and text stays in the ink tokens. */
 
 .chart-panel--race {
@@ -65,8 +65,9 @@
   font-size: var(--text-sm);
 }
 
-/* Finish line: x is finish time, from the winner to the last finisher. The podium are medal-ringed avatars,
-   everyone else a dot; a marker that would overlap another is lifted onto it. */
+/* Finish line: x is finish time, from the winner to the last finisher. Every timed finisher is an avatar, the
+   podium ringed in their medal's colour, and a tick in the mode colour marks each finish time on the line.
+   inspect.js sizes each marker and lifts one that would overlap its neighbours too much. */
 .race-finish {
   padding: 16px 24px 6px;
 }
@@ -85,27 +86,35 @@
   background: var(--line);
 }
 
-.race-strip__dot,
-.race-strip__podium {
+.race-strip__tick {
   position: absolute;
-  animation: race-marker-in 360ms ease-out both;
-  animation-delay: calc(250ms + var(--i, 0) * 45ms);
-  transition: transform 140ms ease;
+  bottom: 0;
+  width: 2px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--race-mode, var(--series));
+  transform: translateX(-50%);
 }
 
-.race-strip__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--race-mode, var(--series));
+/* The hover grows a marker with `scale`, not `transform`: the drop-in's fill holds `transform`, and an
+   animation outranks every normal rule. */
+.race-strip__finisher,
+.race-strip__podium {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  animation: race-marker-in 360ms ease-out both;
+  animation-delay: calc(250ms + var(--i, 0) * 45ms);
+  transition: scale 140ms ease;
+}
+
+/* No ring: the halo in the panel colour only parts overlapping avatars. */
+.race-strip__finisher {
+  border-radius: 4px;
   box-shadow: 0 0 0 2px var(--panel);
 }
 
 .race-strip__podium {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
   border-radius: 6px;
   background: var(--panel);
   box-shadow: 0 0 0 2px var(--race-medal);
@@ -127,13 +136,13 @@
   --race-medal: var(--bronze);
 }
 
-.race-strip__dot:hover,
+.race-strip__finisher:hover,
 .race-strip__podium:hover {
   z-index: 1;
-  transform: scale(1.2);
+  scale: 1.2;
 }
 
-.race-strip__dot[data-me] {
+.race-strip__finisher[data-me] {
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--me);
 }
 
@@ -527,7 +536,7 @@
 @media (prefers-reduced-motion: reduce) {
   .chart-panel--race-arrived,
   .chart-panel--race-arrived .race-heading,
-  .race-strip__dot,
+  .race-strip__finisher,
   .race-strip__podium {
     animation: none;
   }
@@ -536,7 +545,7 @@
     background: none;
   }
 
-  .race-strip__dot,
+  .race-strip__finisher,
   .race-strip__podium {
     transition: none;
   }

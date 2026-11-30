@@ -535,10 +535,14 @@ const Feed = (() => {
       }
       entrants.appendChild(row);
     });
-    // Inspect race first: the full story of the race, on a page of its own.
+    // Inspect race first, as a shiny pill: the full story of the race, on a page of its own. The arrow is
+    // decoration, so the link's accessible name is "Inspect race".
     const links = element("div", "feed-row__links");
-    const inspect = element("a", "feed-row__inspect", "Inspect race →");
+    const inspect = element("a", "feed-row__inspect");
     inspect.href = raceHash(raceIndex);
+    const arrow = element("span", "feed-row__inspect-arrow", "→");
+    arrow.setAttribute("aria-hidden", "true");
+    inspect.append(UI.modeDot(participants.modes[race.m]), element("span", null, "Inspect race"), arrow);
     const link = element("a", "feed-row__external", "racetime.gg ↗");
     link.href = RACE_ROOT + race.r;
     link.target = "_blank";

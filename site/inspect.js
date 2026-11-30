@@ -9,6 +9,10 @@ const Inspect = (() => {
   // Lines naming any one racer but the winner among the first STORIES_SHOWN, so a favourite's bad day isn't
   // the whole story.
   const RACER_STORIES_SHOWN = 2;
+  // Lines naming the winner among the first STORIES_SHOWN besides their winner, record and #1 lines, so their
+  // streaks and doubles can't fill the story either.
+  const WINNER_STORIES_SHOWN = 2;
+  const WINNER_HEADLINES = new Set(["winner", "record", "top"]);
   const RIVAL_MIN_LOSSES = 5;
   const PRESET_RIVAL_MIN_LOSSES = 3;
   const RUN_MIN = 6;
@@ -26,16 +30,29 @@ const Inspect = (() => {
   const BIG_FIELD_EARLIER_RACES = 5;
   const SMALL_FIELD = 3;
   const PB_MERGE_MIN = 3;
-  const SEED_PHRASE_MIN_FIELD = 4;
+  const LOBBY_RANK_MIN_FIELD = 4;
+  const STREAK_MIN = 3;
+  const STREAK_ENDS = 2;
+  const DAY_WINS_MIN = 2;
+  const CAREER_HIGH_MIN_RACES = 25;
+  const CAREER_HIGH_GAP_DAYS = 60;
+  const TOUGH_SEED_MIN_FIELD = 4;
+  // A preset's 25th and 50th races are milestones, and every 100th after.
+  const PRESET_MILESTONES = [25, 50];
+  const PRESET_MILESTONE_STEP = 100;
+  const PRESET_RUN_MIN = 2;
+  const MARGIN_EARLIER_RACES = 10;
   const STATUS_DQ = 2;
   const DAY_MS = 86400000;
-  // The finish line: medal-ringed avatars for the places that earn a medal, dots for the rest, stacked upward
-  // where they would overlap.
+  // The finish line: every timed finisher is an avatar, the places that earn a medal ringed in its colour.
+  // Neighbours may overlap sideways by MARKER_OVERLAP of their combined half-widths, like a face pile, and are
+  // stacked upward where they would overlap more. JS alone sizes the markers, so CSS holds no copy of these.
   const MARKER_AVATAR = 24;
-  const MARKER_DOT = 10;
+  const MARKER_PLAIN = 20;
+  const MARKER_OVERLAP = 0.4;
   const MARKER_GAP = 2;
   const STRIP_PADDING = 16;
-  const STRIP_MAX_LIFT = 64;
+  const STRIP_MAX_LIFT = 88;
   const STRIP_MIN_WIDTH = 240;
   // Below this many timed finishes the line says nothing the story doesn't.
   const STRIP_MIN_FINISHES = 3;
@@ -47,22 +64,32 @@ const Inspect = (() => {
   const STORY_ORDER = [
     "winner",
     "record",
+    "margin",
     "top",
+    "streak",
+    "streak_end",
     "rival_first",
     "rival_run",
     "rival_preset",
     "close",
     "climb",
+    "tough_seed",
     "time",
     "gain",
     "top_ten",
+    "career_high",
+    "day",
     "win_milestone",
+    "mode_first",
     "milestone",
+    "first_podium",
     "debut",
     "mode_debut",
     "comeback",
     "pb",
     "big_field",
+    "preset_marker",
+    "preset_run",
     "h2h",
   ];
   const PAIR_KINDS = new Set(["rival_first", "rival_run", "rival_preset"]);
@@ -139,8 +166,17 @@ const Inspect = (() => {
       finished: isFinisher(entry),
     }));
     const finishers = entries.filter((item) => item.finished).sort((a, b) => a.place - b.place);
-    // Seeds rank the entrants by their overall rating just before the race, ties sharing a seed.
-    const seeds = competitionRanks(new Map(entries.map((item) => [item.player, ratingBefore(raceIndex, item.entryIndex, 4)])));
+    // Lobby ranks rank the entrants by their overall rating just before the race, ties sharing a rank.
+    const lobbyRanks = competitionRanks(new Map(entries.map((item) => [item.player, ratingBefore(raceIndex, item.entryIndex, 4)])));
+    // The races on this race's preset through this one, oldest first; none without a preset.
+    const presetRaces = [];
+    if (race.p !== null && race.p !== undefined) {
+      for (let index = 0; index <= raceIndex; index += 1) {
+        if (participants.races[index].p === race.p) {
+          presetRaces.push(index);
+        }
+      }
+    }
     return {
       race,
       raceIndex,
@@ -150,9 +186,48 @@ const Inspect = (() => {
       finishers,
       timed: finishers.filter((item) => item.seconds !== null),
       winner: finishers.find((item) => item.place === 1) ?? null,
-      seeds,
+      lobbyRanks,
+      presetRaces,
       ranks: new Map(),
     };
+  }
+
+  // The racer's entry in a race, or undefined when they weren't in it.
+  function entryOf(raceIndex, player) {
+    return participants.races[raceIndex].e.find((entry) => entry[0] === player);
+  }
+
+  function isWin(entry) {
+    return entry !== undefined && isFinisher(entry) && entry[1] === 1;
+  }
+
+  // The racer's races before this one, oldest first.
+  function earlierRaces(context, player) {
+    const own = raceIndexesByPlayer[player];
+    return own.slice(0, own.indexOf(context.raceIndex));
+  }
+
+  // The racer's run of wins just before this race, in their own race sequence across all modes: any other
+  // result, a DNF or DQ included, breaks it.
+  function winRunBefore(context, player) {
+    const earlier = earlierRaces(context, player);
+    let run = 0;
+    while (run < earlier.length && isWin(entryOf(earlier[earlier.length - 1 - run], player))) {
+      run += 1;
+    }
+    return run;
+  }
+
+  // A regular's first race in this race's mode: at least MODE_DEBUT_MIN_RACES earlier races, none in it.
+  function isModeDebut(earlier, race) {
+    return earlier.length >= MODE_DEBUT_MIN_RACES && !earlier.some((index) => participants.races[index].m === race.m);
+  }
+
+  // The gap from 1st to 2nd when both are timed, as the Blowouts board measures it; null otherwise.
+  function winningMargin(race) {
+    const first = race.e.find((entry) => isWin(entry) && entry[3] !== null);
+    const second = race.e.find((entry) => isFinisher(entry) && entry[1] === 2 && entry[3] !== null);
+    return first && second ? second[3] - first[3] : null;
   }
 
   // Ranks just before and just after the race in one track, computed once per track and render.
@@ -192,7 +267,7 @@ const Inspect = (() => {
 
   // The race's winner, merged with the moment their win was: an upset, a photo finish, a first win.
   function winnerStory(context) {
-    const { race, winner, finishers, entries, seeds } = context;
+    const { race, winner, finishers, lobbyRanks } = context;
     if (!winner) {
       return story("winner", 0, ["Nobody finished this one"]);
     }
@@ -216,9 +291,9 @@ const Inspect = (() => {
       } else {
         parts.push(" won");
       }
-      const seed = seeds.get(winner.player);
-      if (seed > 1 && race.n >= SEED_PHRASE_MIN_FIELD) {
-        parts.push(", from seed ", N(String(seed)));
+      const lobbyRank = lobbyRanks.get(winner.player);
+      if (lobbyRank > 1 && race.n >= LOBBY_RANK_MIN_FIELD) {
+        parts.push(", from lobby rank ", N(String(lobbyRank)));
       }
     }
     if (firstWin) {
@@ -349,16 +424,18 @@ const Inspect = (() => {
     return stories;
   }
 
+  // Finishers past 1st who beat their lobby rank by CLIMB_MIN places or more.
   function climbStories(context) {
-    const { finishers, seeds } = context;
+    const { finishers, lobbyRanks } = context;
+    const climb = (item) => lobbyRanks.get(item.player) - item.place;
     return finishers
-      .filter((item) => item.place > 1 && seeds.get(item.player) - item.place >= CLIMB_MIN)
-      .sort((a, b) => seeds.get(b.player) - b.place - (seeds.get(a.player) - a.place))
+      .filter((item) => item.place > 1 && climb(item) >= CLIMB_MIN)
+      .sort((a, b) => climb(b) - climb(a))
       .slice(0, CLIMBERS)
       .map((item) =>
-        story("climb", seeds.get(item.player) - item.place, [
+        story("climb", climb(item), [
           P(item.player),
-          ` was seeded ${ordinal(seeds.get(item.player))} and finished `,
+          ` climbed from lobby rank ${lobbyRanks.get(item.player)} to `,
           N(ordinal(item.place)),
         ]),
       );
@@ -444,13 +521,7 @@ const Inspect = (() => {
       story("milestone", count, [P(player), "’s ", N(ordinal(count)), " ladder race"]),
     );
     if (winner) {
-      const wins = raceIndexesByPlayer[winner.player].filter((index) => {
-        if (index > raceIndex) {
-          return false;
-        }
-        const entry = participants.races[index].e.find((candidate) => candidate[0] === winner.player);
-        return isFinisher(entry) && entry[1] === 1;
-      }).length;
+      const wins = raceIndexesByPlayer[winner.player].filter((index) => index <= raceIndex && isWin(entryOf(index, winner.player))).length;
       if (WIN_MILESTONES.has(wins)) {
         stories.push(story("win_milestone", wins, [P(winner.player), "’s ", N(ordinal(wins)), " ladder win"]));
       }
@@ -470,7 +541,7 @@ const Inspect = (() => {
         return;
       }
       const earlier = own.slice(0, position);
-      if (earlier.length >= MODE_DEBUT_MIN_RACES && !earlier.some((index) => participants.races[index].m === race.m)) {
+      if (isModeDebut(earlier, race)) {
         stories.push(story("mode_debut", earlier.length, [P(player), ` raced ${modeLabel(mode)} for the `, N("first time")]));
       }
       const away = daysBetween(participants.races[own[position - 1]].d, race.d);
@@ -554,20 +625,203 @@ const Inspect = (() => {
     return stories;
   }
 
+  // The winner's run of wins, and the runs of others this race ended.
+  function streakStories(context) {
+    const { entries, winner } = context;
+    if (!winner) {
+      return [];
+    }
+    const stories = [];
+    const run = winRunBefore(context, winner.player) + 1;
+    if (run >= STREAK_MIN) {
+      stories.push(story("streak", run, [P(winner.player), "’s ", N(ordinal(run)), " win in a row"]));
+    }
+    entries
+      .filter((item) => !isWin(item.entry))
+      .map((item) => ({ player: item.player, ended: winRunBefore(context, item.player) }))
+      .filter(({ ended }) => ended >= STREAK_MIN)
+      .sort((a, b) => b.ended - a.ended)
+      .slice(0, STREAK_ENDS)
+      .forEach(({ player, ended }) => {
+        stories.push(story("streak_end", ended, [P(winner.player), " ended ", P(player), "’s ", N(`${ended}-race`), " win streak"]));
+      });
+    return stories;
+  }
+
+  // The winner's wins on the race's Eastern date.
+  function dayStory(context) {
+    const { race, winner } = context;
+    if (!winner) {
+      return [];
+    }
+    const earlierToday = earlierRaces(context, winner.player).filter(
+      (index) => participants.races[index].d === race.d && isWin(entryOf(index, winner.player)),
+    );
+    const wins = earlierToday.length + 1;
+    return wins >= DAY_WINS_MIN ? [story("day", wins, [P(winner.player), "’s ", N(ordinal(wins)), " win of the day"])] : [];
+  }
+
+  // A winner's first win in this mode, when they had won elsewhere. A first race in the mode is the Mode
+  // debut line's to tell.
+  function modeFirstStory(context) {
+    const { race, mode, winner } = context;
+    if (!winner) {
+      return [];
+    }
+    const earlier = earlierRaces(context, winner.player);
+    const wins = earlier.filter((index) => isWin(entryOf(index, winner.player)));
+    if (!wins.length || wins.some((index) => participants.races[index].m === race.m) || isModeDebut(earlier, race)) {
+      return [];
+    }
+    return [story("mode_first", wins.length, [P(winner.player), "’s ", N("first"), ` ${modeLabel(mode)} win`])];
+  }
+
+  // A first medal finish past 1st, each race's medals following its own field. A first win is the winner's
+  // line's to tell.
+  function firstPodiumStories(context) {
+    const { race, finishers } = context;
+    return finishers
+      .filter((item) => item.place > 1 && medalFor(item.place, race.n))
+      .flatMap((item) => {
+        const earlier = earlierRaces(context, item.player);
+        const medalled = earlier.some((index) => {
+          const entry = entryOf(index, item.player);
+          return isFinisher(entry) && medalFor(entry[1], participants.races[index].n);
+        });
+        return earlier.length && !medalled ? [story("first_podium", earlier.length, [P(item.player), "’s ", N("first"), " podium"])] : [];
+      });
+  }
+
+  // A new career-high overall rating for a regular whose last one is a while back.
+  function careerHighStories(context) {
+    const { race, entries } = context;
+    return entries.flatMap(({ player, entry }) => {
+      const earlier = earlierRaces(context, player);
+      if (earlier.length < CAREER_HIGH_MIN_RACES) {
+        return [];
+      }
+      let high = -Infinity;
+      let reached = null;
+      earlier.forEach((index) => {
+        const rating = entryOf(index, player)[4];
+        if (rating > high) {
+          high = rating;
+          reached = participants.races[index].d;
+        }
+      });
+      const days = daysBetween(reached, race.d);
+      if (!(entry[4] > high) || days < CAREER_HIGH_GAP_DAYS) {
+        return [];
+      }
+      return [
+        story("career_high", days, [P(player), " hit a career-high rating: ", N(String(entry[4])), ", their first new high in ", N(`${days} days`)]),
+      ];
+    });
+  }
+
+  // A seed that beat the field: half or more didn't finish, or the slowest winning time on the preset yet.
+  function toughSeedStory(context) {
+    const { race, finishers, winner, preset, presetRaces } = context;
+    const out = race.n - finishers.length;
+    const dnfs = race.n >= TOUGH_SEED_MIN_FIELD && finishers.length > 0 && out * 2 >= race.n;
+    let slowest = false;
+    if (winner && winner.seconds !== null && presetRaces.length >= participants.preset_min_races) {
+      const earlierWins = presetRaces
+        .slice(0, -1)
+        .map((index) => participants.races[index].e.find((entry) => isWin(entry) && entry[3] !== null))
+        .filter(Boolean)
+        .map((entry) => Math.round(entry[3]));
+      slowest = earlierWins.length > 0 && Math.round(winner.seconds) > Math.max(...earlierWins);
+    }
+    const parts = ["A tough seed: "];
+    if (dnfs) {
+      parts.push(N(`${out} of ${race.n}`), " didn’t finish");
+    }
+    if (dnfs && slowest) {
+      parts.push(`, and the slowest ${preset} win yet: `, N(formatDuration(winner.seconds)));
+    } else if (slowest) {
+      parts.push(`the slowest ${preset} win yet, `, N(formatDuration(winner.seconds)));
+    }
+    return dnfs || slowest ? [story("tough_seed", 0, parts)] : [];
+  }
+
+  // The preset's first race, a round-numbered one, or its first in the season, in that priority.
+  function presetMarkerStory(context) {
+    const { race, raceIndex, preset, presetRaces } = context;
+    const count = presetRaces.length;
+    if (!count) {
+      return [];
+    }
+    if (count === 1) {
+      return [story("preset_marker", 0, [`The first ${preset} race ever`])];
+    }
+    if (PRESET_MILESTONES.includes(count) || count % PRESET_MILESTONE_STEP === 0) {
+      return [story("preset_marker", 0, ["The ", N(ordinal(count)), ` ${preset} race`])];
+    }
+    if (race.s !== undefined && presetRaces.every((index) => index === raceIndex || participants.races[index].s !== race.s)) {
+      return [story("preset_marker", 0, [`The first ${preset} race of ${seasonLabel(race.s)}`])];
+    }
+    return [];
+  }
+
+  // The winner's run of wins in the preset's own races.
+  function presetRunStory(context) {
+    const { winner, preset, presetRaces } = context;
+    if (!winner || !presetRaces.length) {
+      return [];
+    }
+    let run = 1;
+    while (run < presetRaces.length && isWin(entryOf(presetRaces[presetRaces.length - 1 - run], winner.player))) {
+      run += 1;
+    }
+    if (run < PRESET_RUN_MIN) {
+      return [];
+    }
+    return [story("preset_run", run, [P(winner.player), ` won ${preset} `, N(run === 2 ? "twice" : `${run} times`), " in a row"])];
+  }
+
+  // The season's biggest winning margin so far, once the season has MARGIN_EARLIER_RACES to compare with.
+  // The winner's line already gives the margin.
+  function marginStory(context) {
+    const { race, raceIndex } = context;
+    const margin = race.s === undefined || race.n < participants.blowout_min_field ? null : winningMargin(race);
+    if (margin === null) {
+      return [];
+    }
+    const earlier = participants.races
+      .slice(0, raceIndex)
+      .filter((other) => other.s === race.s && other.n >= participants.blowout_min_field)
+      .map(winningMargin)
+      .filter((value) => value !== null);
+    if (earlier.length < MARGIN_EARLIER_RACES || earlier.some((value) => value >= margin)) {
+      return [];
+    }
+    return [story("margin", 0, [`The biggest winning margin of ${seasonLabel(race.s)} so far`])];
+  }
+
   function allStories(context) {
     return [
       winnerStory(context),
       ...recordStories(context),
+      ...marginStory(context),
       ...standingStories(context),
+      ...streakStories(context),
       ...rivalStories(context),
       ...closeStories(context),
       ...climbStories(context),
+      ...toughSeedStory(context),
       ...timeStories(context),
       ...gainStory(context),
+      ...careerHighStories(context),
+      ...dayStory(context),
       ...milestoneStories(context),
+      ...modeFirstStory(context),
+      ...firstPodiumStories(context),
       ...arrivalStories(context),
       ...pbStories(context),
       ...bigFieldStory(context),
+      ...presetMarkerStory(context),
+      ...presetRunStory(context),
       ...headToHeadStories(context),
     ].sort((a, b) => STORY_ORDER.indexOf(a.kind) - STORY_ORDER.indexOf(b.kind) || b.weight - a.weight);
   }
@@ -595,14 +849,22 @@ const Inspect = (() => {
     const shown = [];
     const rest = [];
     let pairs = 0;
+    let winnerExtras = 0;
     const mentions = new Map();
     const winner = context.winner ? context.winner.player : null;
     allStories(context).forEach((item) => {
       const isPair = PAIR_KINDS.has(item.kind);
       const crowded = item.players.some((player) => player !== winner && (mentions.get(player) ?? 0) >= RACER_STORIES_SHOWN);
-      if (shown.length < STORIES_SHOWN && !(isPair && pairs >= PAIR_STORIES_SHOWN) && !crowded) {
+      const winnerExtra = winner !== null && !WINNER_HEADLINES.has(item.kind) && item.players.includes(winner);
+      if (
+        shown.length < STORIES_SHOWN &&
+        !(isPair && pairs >= PAIR_STORIES_SHOWN) &&
+        !crowded &&
+        !(winnerExtra && winnerExtras >= WINNER_STORIES_SHOWN)
+      ) {
         shown.push(item);
         pairs += isPair ? 1 : 0;
+        winnerExtras += winnerExtra ? 1 : 0;
         new Set(item.players).forEach((player) => mentions.set(player, (mentions.get(player) ?? 0) + 1));
       } else {
         rest.push(item);
@@ -693,7 +955,8 @@ const Inspect = (() => {
 
   // ---- The finish line ----
 
-  // Places the markers left to right by finish time, each on the line or lifted onto whatever it would overlap.
+  // Places the markers left to right by finish time, each on the line or lifted onto whatever it would overlap
+  // by more than MARKER_OVERLAP.
   function layoutMarkers(context, width) {
     const { timed } = context;
     const first = timed[0].seconds;
@@ -702,14 +965,15 @@ const Inspect = (() => {
     const usable = width - STRIP_PADDING * 2;
     const placed = [];
     return timed.map((item) => {
-      const size = medalFor(item.place, context.race.n) ? MARKER_AVATAR : MARKER_DOT;
+      const medal = medalFor(item.place, context.race.n);
+      const size = medal ? MARKER_AVATAR : MARKER_PLAIN;
       const x = timed.length === 1 ? STRIP_PADDING : STRIP_PADDING + ((item.seconds - first) / span) * usable;
       let lift = 0;
       let moved = true;
       while (moved && lift <= STRIP_MAX_LIFT) {
         moved = false;
         placed.forEach((other) => {
-          const apart = Math.abs(other.x - x) >= (other.size + size) / 2 + MARKER_GAP;
+          const apart = Math.abs(other.x - x) >= ((other.size + size) / 2) * (1 - MARKER_OVERLAP);
           const clear = lift >= other.lift + other.size + MARKER_GAP || lift + size + MARKER_GAP <= other.lift;
           if (!apart && !clear) {
             lift = other.lift + other.size + MARKER_GAP;
@@ -717,7 +981,7 @@ const Inspect = (() => {
           }
         });
       }
-      const marker = { item, x, size, lift: Math.min(lift, STRIP_MAX_LIFT), behind: item.seconds - first };
+      const marker = { item, medal, x, size, lift: Math.min(lift, STRIP_MAX_LIFT), behind: item.seconds - first };
       placed.push(marker);
       return marker;
     });
@@ -745,22 +1009,33 @@ const Inspect = (() => {
     const track = element("div", "race-strip__track");
     track.style.height = `${height}px`;
     track.appendChild(element("span", "race-strip__line"));
-    markers.forEach((marker, order) => {
-      const { item, x, size, lift } = marker;
-      const medal = medalFor(item.place, context.race.n);
-      const node = UI.markRacers(
-        element("span", size === MARKER_AVATAR ? `race-strip__podium race-strip__podium--${medal}` : "race-strip__dot"),
-        [item.player],
-      );
-      node.style.left = `${x - size / 2}px`;
-      node.style.bottom = `${lift + LINE_CLEARANCE}px`;
-      node.style.setProperty("--i", String(order));
-      if (size === MARKER_AVATAR) {
-        node.appendChild(UI.avatar(item.player, MARKER_AVATAR - 4));
-      }
-      bindTooltip(node, markerTooltip(context, marker));
-      track.appendChild(node);
+    // A tick on the line marks each finish time, under the markers, so a lifted avatar still shows where it finished.
+    markers.forEach(({ x }) => {
+      const tick = element("span", "race-strip__tick");
+      tick.style.left = `${x}px`;
+      track.appendChild(tick);
     });
+    // Worst place first, so better places paint on top where avatars overlap. --i keeps the drop-in in
+    // finishing order.
+    markers
+      .map((marker, order) => ({ marker, order }))
+      .reverse()
+      .forEach(({ marker, order }) => {
+        const { item, medal, x, size, lift } = marker;
+        const node = UI.markRacers(
+          element("span", medal ? `race-strip__podium race-strip__podium--${medal}` : "race-strip__finisher"),
+          [item.player],
+        );
+        node.style.width = `${size}px`;
+        node.style.height = `${size}px`;
+        node.style.left = `${x - size / 2}px`;
+        node.style.bottom = `${lift + LINE_CLEARANCE}px`;
+        node.style.setProperty("--i", String(order));
+        // A medal's avatar sits inside its ring, with a sliver of panel between them.
+        node.appendChild(UI.avatar(item.player, medal ? MARKER_AVATAR - 4 : MARKER_PLAIN));
+        bindTooltip(node, markerTooltip(context, marker));
+        track.appendChild(node);
+      });
     const scale = element("div", "race-strip__scale");
     const last = markers.at(-1);
     scale.append(
@@ -799,7 +1074,7 @@ const Inspect = (() => {
     const cell = element("span", "race-result__place");
     if (item.finished) {
       const pill = Feed.placePill(item.place, context.race.n);
-      bindTooltip(pill, `Seeded ${ordinal(context.seeds.get(item.player))} by rating`);
+      bindTooltip(pill, `Lobby rank ${context.lobbyRanks.get(item.player)} of ${context.entries.length}, by rating`);
       cell.appendChild(pill);
     }
     return cell;
