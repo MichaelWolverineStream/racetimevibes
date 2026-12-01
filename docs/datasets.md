@@ -2,7 +2,7 @@
 
 - **Purpose:** what `build_stats.py` publishes in `site/data/`, the schedule and participation metrics behind the Ladder data panels, how season ratings are locked into ledgers, and how chest counts are parsed from comments.
 - **Read before:** changing a field of `race-stats.json`, `participants.json` or `comments.json`, the season lock, or the chest-count parser. A new field must fit [Privacy](../README.md#privacy), and a schema change bumps the version in Python and in JS together.
-- **Code:** `scripts/build_stats.py`, `scripts/participant_stats.py`, `scripts/comment_stats.py`, `scripts/season_ratings.py`, `scripts/season_names.py`, `scripts/badge_overrides.py`. The rating itself is in the [README](../README.md#ladder-rating), and tags, badges and records are in [highlights.md](highlights.md).
+- **Code:** `scripts/build_stats.py`, `scripts/participant_stats.py`, `scripts/comment_stats.py`, `scripts/season_ratings.py`, `scripts/season_names.py`, `scripts/badge_overrides.py`, `scripts/race_overrides.py`. The rating itself is in the [README](../README.md#ladder-rating), and tags, badges and records are in [highlights.md](highlights.md).
 
 ## The three files
 
@@ -33,7 +33,7 @@
 
 ### Season fields
 
-The season names come from `scripts/season_names.py`, which holds the retro names, and from `season-names.json` at the repository root: a hand-maintained input, `{schema_version: 1, seasons: {"11": {"animal": "Panda"}}}`. The other one is `badge-overrides.json` (see [Badges given by hand](highlights.md#badges-given-by-hand)). `season_names.load` raises `SeasonNamesError`, failing the build, unless:
+The season names come from `scripts/season_names.py`, which holds the retro names, and from `season-names.json` at the repository root: a hand-maintained input, `{schema_version: 1, seasons: {"11": {"animal": "Panda"}}}`. The others are `badge-overrides.json` (see [Badges given by hand](highlights.md#badges-given-by-hand)) and `race-overrides.json` (see [Disqualifications by hand](#disqualifications-by-hand)). `season_names.load` raises `SeasonNamesError`, failing the build, unless:
 
 - The file has exactly the keys `schema_version` (1) and `seasons`.
 - Every key is a plain whole number from 11 on, and every entry has exactly the key `animal`.
@@ -113,11 +113,42 @@ Only the data bot passes `--lock-seasons` (see [Scheduled data refresh](operatio
 
 `season-ratings/season-N.json`, beside `archive/` and outside `site/`, holds one locked season: `{schema_version: 1, season, start, end, rating, races}`.
 
-- **Contents:** `start` is the season's start and `end` the next season's start, in UTC, and `rating` is the parameters at lock time. Each race is `{r, mode, e}`: the race slug, the mode name, and `e`, a list of `[user ID, season points, season-mode points]` in entry order. It is keyed by slug, user ID and mode name, never by indexes, so it survives a rebuild that renumbers races and racers.
+- **Contents:** `start` is the season's start and `end` the next season's start, in UTC, and `rating` is the parameters at lock time. The optional `disqualified` is a sorted list of the user IDs [disqualified by hand](#disqualifications-by-hand) in the season when it locked; it is written only when there are any, so a season without them locks to the same bytes as before. Each race is `{r, mode, e}`: the race slug, the mode name, and `e`, a list of `[user ID, season points, season-mode points]` in entry order. It is keyed by slug, user ID and mode name, never by indexes, so it survives a rebuild that renumbers races and racers.
 - **Deterministic:** it holds no wall-clock time, so two locks of the same archive write identical bytes.
 - **Written once:** it is created exclusively and never overwritten. Deleting a ledger is the only way to lock that season again, with the rating as it is then.
 - **What the build does with it:** a locked season's races and points come from its ledger, whatever the rating computes today, for the races the build includes. A ledger race in a season break is excluded and appears nowhere: season 10's ledger still lists the two 2026-11-06 break races `wonderful-bugnet-5002` and `scruffy-structuralmike-9862`. Season 10 is deliberately not relocked. A race the spans place in a locked season that the ledger does not hold, or a ledger race whose mode or entrants no longer match, gets no season and is never re-rated. Both are counted in `diagnostics.seasons` (`left_out_of_locked_seasons`, `mismatched_locked_races`).
 - **No visible change:** while the rating is unchanged, locking changes no published byte. Changing the rating changes the open season only.
+
+## Disqualifications by hand
+
+Once racetime.gg records a race, its category moderators can no longer disqualify an entrant. `race-overrides.json` at the repository root does it for a banned racer, for a whole season. It is hand-maintained, like `badge-overrides.json`, and `scripts/race_overrides.py` reads it. It ships with an empty list. The reason goes in the commit message.
+
+```json
+{
+  "schema_version": 1,
+  "disqualifications": [
+    { "racer": "<user id>", "season": 11 }
+  ]
+}
+```
+
+- **Racer:** the racetime.gg user ID, the one in the racer page's address, `#/player/<user id>`.
+- **Effect:** in every archived race of the season (its ledger's season for a locked race, otherwise by the [season rule](definitions.md#seasons)), the racer is treated as racetime.gg's own DQ treats them: status `dq` ("Disqualified by a category moderator."), no place, their finish time kept, and listed after every other entrant. A DNF becomes a DQ too. Every remaining finisher's place becomes one more than the number of remaining finishers placed ahead of them, so the finishers behind move up and shared places stay shared.
+- **Everything follows:** only the build's in-memory copy changes, and `archive/` is never touched. Every published dataset reads the changed races, so ratings (all time, mode and season), places, wins, medals, tags, badges, records, claims, facts and chest counts (only `done` entrants get a CR) all follow. Nothing new is published and no schema version changes: the page shows a plain DQ.
+- **Analyses read the archive:** `ladder_rating.py --backtest`, `rating_lab.py`, `mode_overlap.py`, the schedule planner and the schedule lab keep the races as racetime.gg recorded them.
+- **Featured racer:** a racer named here is never drawn (see [Featured racer](highlights.md#featured-racer)). Entries stay for good, because the build needs them to keep places right.
+
+`race_overrides.load` and `race_overrides.apply` raise `RaceOverridesError`, failing the build, the bot's too, unless:
+
+- The file has exactly the keys `schema_version` (1) and `disqualifications`, a list.
+- Every entry has exactly the keys `racer` and `season`.
+- `racer` is a non-empty string without leading or trailing whitespace, and `season` is a whole number from 1 on.
+- No racer and season pair repeats.
+- The season has a schedule.
+- At least one race of the season has the racer.
+- A locked season's ledger was locked with the same disqualifications the file names.
+
+A ledger keeps no place or status, so adding or removing a disqualification for a locked season fails the build: a locked season never changes. Deleting its ledger on purpose relocks it with today's rating. Add the entry before the season locks, about a day after the next season starts (see [Season locking](#season-locking)).
 
 ## Chest counts (CR and CPH)
 

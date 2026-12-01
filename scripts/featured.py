@@ -176,11 +176,14 @@ def replay(
     races: Sequence[Mapping[str, Any]],
     player_ids: Sequence[str],
     modes: Sequence[str],
+    barred: frozenset[str] = frozenset(),
 ) -> list[Pick]:
     """Return every day's pick, from the first day with a candidate through the last.
 
     `races` are the published race rows in start order, so their Eastern dates `d`
-    never fall. A day with nobody left after the exclusions has no pick.
+    never fall. `barred` are user IDs never drawn on any day: the racers
+    race-overrides.json disqualifies. A day with nobody left after the exclusions has
+    no pick.
     """
     if not races:
         return []
@@ -234,7 +237,7 @@ def replay(
         draw = []
         for player, (rank, race_index, tag_index) in best.items():
             user_id = player_ids[player]
-            if player in excluded:
+            if player in excluded or user_id in barred:
                 continue
             featured_on = last_featured.get(user_id)
             if featured_on is not None and (day - featured_on).days < COOLDOWN_DAYS:
@@ -253,6 +256,7 @@ def schedule(
     races: Sequence[Mapping[str, Any]],
     player_ids: Sequence[str],
     modes: Sequence[str],
+    barred: frozenset[str] = frozenset(),
 ) -> list[Pick]:
     """The picks a viewer can still see: from the newest race's date on.
 
@@ -262,7 +266,7 @@ def schedule(
     if not races:
         return []
     newest = date.fromisoformat(races[-1]["d"])
-    return [pick for pick in replay(races, player_ids, modes) if pick.day >= newest]
+    return [pick for pick in replay(races, player_ids, modes, barred) if pick.day >= newest]
 
 
 def published(
@@ -270,11 +274,13 @@ def published(
     player_ids: Sequence[str],
     modes: Sequence[str],
     bios: Mapping[str, Sequence[Any]],
+    barred: frozenset[str] = frozenset(),
 ) -> list[list[Any]]:
     """The `featured` field: [date, player, race, tag, bio] for each coming pick.
 
     `bios` maps user IDs to their racer-bios.json entry; only the current bio, entry 0,
-    of a featured racer is published, through bio_text.
+    of a featured racer is published, through bio_text. `barred` racers are never
+    picked (see `replay`).
     """
     return [
         [
@@ -284,5 +290,5 @@ def published(
             pick.tag,
             bio_text(bios.get(player_ids[pick.player], [None])[0]),
         ]
-        for pick in schedule(races, player_ids, modes)
+        for pick in schedule(races, player_ids, modes, barred)
     ]

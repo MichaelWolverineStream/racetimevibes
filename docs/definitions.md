@@ -24,6 +24,7 @@
 - **Identified:** an entry carrying a stable public user ID. Anonymized entries are not identified.
 - **Racer of a season:** an identified entrant, of any status, with an entry in an included race of the season, counted as one distinct person. Anonymous entries count in a race's field, never as a racer.
 - **Finisher:** an entrant whose status is `done` and who has a `place`. A **timed** finisher also has a `finish_time`. Everyone else, DNF or DQ, is a non-finisher.
+- **Disqualified by hand:** a racer the maintainers name for a season counts as a racetime.gg DQ in that season's races, and the finishers behind them move up (see [Disqualifications by hand](datasets.md#disqualifications-by-hand)).
 - **Winner:** the identified entrant with place 1.
 - **Medal:** the reward a finisher's place earns in its race, set by the race's field (see [Races](#races)). The rule is `MEDAL_TIERS` in `scripts/highlights.py`:
 

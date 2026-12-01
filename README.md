@@ -52,6 +52,7 @@ tests/            Production suite; tests/analyses/ holds the analysis suite
 archive/          Verbatim racetime.gg races, racer names, avatars and bios, plus the ladder schedule; never deployed
 season-names.json  The animals that name Season 11 on; hand-maintained, read by the build
 badge-overrides.json  Badges given by hand, with optional tooltip notes; hand-maintained, read by the build
+race-overrides.json  Racers disqualified by hand for a season; hand-maintained, read by the build
 season-ratings/   One ledger per locked season, written once by the bot; never deployed
 assets/pokemon/   Pokémon sprites and pokedex.json; never deployed
 site/             The page: HTML, CSS, JS, generated data in site/data/ and mirrored avatars in site/avatars/

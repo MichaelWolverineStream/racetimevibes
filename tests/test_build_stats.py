@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-from scripts import build_stats, highlights, race_archive, schedule_archive
+from scripts import build_stats, highlights, participant_stats, race_archive, schedule_archive
 
 
 DEFAULT_ENTRANTS = object()
@@ -1374,6 +1374,29 @@ class BuildTests(unittest.TestCase):
         # The fixture racers aren't the real ones, so the committed overrides can't apply.
         self.overrides_path = self.directory / "badge-overrides.json"
         self.overrides_path.write_text(json.dumps({"schema_version": 1, "overrides": []}))
+        self.race_overrides_path = self.directory / "race-overrides.json"
+        self.disqualify()
+
+    def disqualify(self, *disqualifications):
+        """Write the race overrides file with these (racer, season) pairs."""
+        self.race_overrides_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "disqualifications": [
+                        {"racer": racer, "season": season} for racer, season in disqualifications
+                    ],
+                }
+            )
+        )
+
+    def build(self):
+        return build_stats.build(
+            self.archive_dir,
+            *self.output_paths,
+            badge_overrides_path=self.overrides_path,
+            race_overrides_path=self.race_overrides_path,
+        )
 
     def archive(self, race_record):
         race_archive.write_json_atomic(
@@ -1426,9 +1449,7 @@ class BuildTests(unittest.TestCase):
             self.archive_dir / race_archive.RACER_NAMES_FILE,
         )
 
-        stats, participants, comments = build_stats.build(
-            self.archive_dir, *self.output_paths, badge_overrides_path=self.overrides_path
-        )
+        stats, participants, comments = self.build()
 
         source = stats["source"]
         self.assertEqual(source["archived_race_count"], 3)
@@ -1460,9 +1481,7 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(
             build_stats.DataError, "run scripts/race_archive.py first"
         ):
-            build_stats.build(
-                self.archive_dir, *self.output_paths, badge_overrides_path=self.overrides_path
-            )
+            self.build()
         self.assertFalse(self.output_paths[0].exists())
 
     def test_refuses_an_archive_without_a_schedule_mirror(self):
@@ -1470,10 +1489,43 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(
             build_stats.DataError, "run scripts/schedule_archive.py first"
         ):
-            build_stats.build(
-                self.archive_dir, *self.output_paths, badge_overrides_path=self.overrides_path
-            )
+            self.build()
         self.assertFalse(self.output_paths[0].exists())
+
+    def test_every_dataset_reads_the_races_with_the_disqualifications_applied(self):
+        entrants = [
+            {
+                "user": {"id": user_id, "name": user_id},
+                "status": {"value": "done"},
+                "place": place,
+                "finish_time": finish_time,
+                "comment": "CR 128",
+            }
+            for place, (user_id, finish_time) in enumerate(
+                [("banned", "PT1H16M"), ("honest", "PT1H20M")], start=1
+            )
+        ]
+        self.archive(race("alttpr-ladder/kept-race-0001", entrants_count=2, entrants=entrants))
+        self.schedule(published_ahead([slot(1, 1, "2026-09-17T20:00:00Z")]))
+        self.disqualify(("banned", 1))
+
+        _stats, participants, comments = self.build()
+
+        user_ids = [player["id"] for player in participants["players"]]
+        results = {
+            user_ids[entry[0]]: entry[1:3] for entry in participants["races"][0]["e"]
+        }
+        self.assertEqual(
+            results,
+            {
+                "honest": [1, participant_stats.DONE_STATUS_CODE],
+                "banned": [None, participant_stats.DQ_STATUS_CODE],
+            },
+        )
+        chest_counts = {
+            user_id: count for user_id, _text, count in comments["races"]["alttpr-ladder/kept-race-0001"]
+        }
+        self.assertEqual(chest_counts, {"honest": 128, "banned": None})
 
 
 class CommittedDatasetTests(unittest.TestCase):

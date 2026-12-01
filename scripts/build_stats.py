@@ -25,6 +25,7 @@ try:
         participant_stats,
         pokemon_avatars,
         race_archive,
+        race_overrides,
         racer_bios,
         schedule_archive,
         season_names,
@@ -36,6 +37,7 @@ except ImportError:
     import participant_stats
     import pokemon_avatars
     import race_archive
+    import race_overrides
     import racer_bios
     import schedule_archive
     import season_names
@@ -984,16 +986,23 @@ def _aggregate_classified(
 
 @dataclass(frozen=True)
 class ArchiveInputs:
-    """What a build reads from disk: the archived races, the schedule and the ledgers."""
+    """What a build reads from disk: the archived races, the schedule, the ledgers and
+    the disqualifications by hand."""
 
     envelopes: list[JsonObject]
     schedule: list[JsonObject]
     modes: list[JsonObject]
     ledgers: dict[int, season_ratings.Ledger]
+    disqualifications: list[race_overrides.Disqualification]
 
 
-def load_archive_inputs(archive_dir: Path, ledger_dir: Path | None = None) -> ArchiveInputs:
-    """Read the archive, its schedule and the season ledgers, refusing an empty archive or schedule."""
+def load_archive_inputs(
+    archive_dir: Path,
+    ledger_dir: Path | None = None,
+    race_overrides_path: Path = race_overrides.OVERRIDES_PATH,
+) -> ArchiveInputs:
+    """Read the archive, its schedule, the season ledgers and the race overrides,
+    refusing an empty archive or schedule."""
     envelopes = race_archive.load_races(archive_dir)
     if not envelopes:
         raise DataError(
@@ -1009,7 +1018,9 @@ def load_archive_inputs(archive_dir: Path, ledger_dir: Path | None = None) -> Ar
     ledgers = season_ratings.load_ledgers(
         season_ratings.ledger_dir_for(archive_dir) if ledger_dir is None else ledger_dir
     )
-    return ArchiveInputs(envelopes, schedule, modes, ledgers)
+    return ArchiveInputs(
+        envelopes, schedule, modes, ledgers, race_overrides.load(race_overrides_path)
+    )
 
 
 def build(
@@ -1021,20 +1032,25 @@ def build(
     ledger_dir: Path | None = None,
     season_names_path: Path = season_names.NAMES_PATH,
     badge_overrides_path: Path = badge_overrides.OVERRIDES_PATH,
+    race_overrides_path: Path = race_overrides.OVERRIDES_PATH,
     inputs: ArchiveInputs | None = None,
 ) -> tuple[JsonObject, JsonObject, JsonObject]:
     """Build and write the three datasets. It reads the season ledgers in `ledger_dir`,
-    by default the one beside the archive, and never writes one.
+    by default the one beside the archive, and never writes one. Every dataset reads
+    the races with the disqualifications in `race_overrides_path` applied (see
+    `race_overrides.apply`).
 
     `inputs` is `load_archive_inputs` of the same archive, when the caller has it."""
     if inputs is None:
-        inputs = load_archive_inputs(archive_dir, ledger_dir)
-    envelopes = inputs.envelopes
-    races = [envelope["race"] for envelope in envelopes]
+        inputs = load_archive_inputs(archive_dir, ledger_dir, race_overrides_path)
     schedule = inputs.schedule
     modes = inputs.modes
     generated_at = datetime.now(UTC)
     spans = schedule_archive.season_spans(schedule)
+    envelopes = race_overrides.apply(
+        inputs.envelopes, inputs.disqualifications, spans, inputs.ledgers
+    )
+    races = [envelope["race"] for envelope in envelopes]
     classified = classify_races(races, spans)
     contexts = _included_contexts(classified)
     stats, preset_slots = _aggregate_classified(
@@ -1061,6 +1077,9 @@ def build(
         schedule_modes=modes,
         season_names=season_names.load(season_names_path),
         badge_overrides=badge_overrides.load(badge_overrides_path),
+        featured_barred=frozenset(
+            disqualification.racer for disqualification in inputs.disqualifications
+        ),
         preset_slots=preset_slots,
         schedule_counted_through=stats["source"]["schedule_counted_through"],
     )
@@ -1134,6 +1153,7 @@ def main() -> int:
                 rows=inputs.schedule,
                 envelopes=inputs.envelopes,
                 ledgers=inputs.ledgers,
+                disqualified=race_overrides.by_season(inputs.disqualifications),
             )
             if args.lock_seasons
             else []
@@ -1147,6 +1167,7 @@ def main() -> int:
         season_ratings.SeasonLedgerError,
         season_names.SeasonNamesError,
         badge_overrides.BadgeOverridesError,
+        race_overrides.RaceOverridesError,
     ) as error:
         print(f"Data build failed: {error}", file=sys.stderr)
         return 1

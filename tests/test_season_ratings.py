@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from scripts import build_stats, ladder_rating, race_archive, schedule_archive, season_ratings
+from scripts import build_stats, ladder_rating, race_archive, race_overrides, schedule_archive, season_ratings
 
 
 MODES = [{"id": 1, "archetype": 1, "name": "Open", "active": True}]
@@ -172,6 +172,16 @@ class LedgerFileTests(unittest.TestCase):
         self.assertEqual(season_ratings.load_ledgers(self.directory)[1].races["alttpr-ladder/race-1"].points, {"ana": (1100, 1090)})
         self.assertEqual(len(list(self.directory.iterdir())), 1)
 
+    def test_a_ledgers_disqualified_racers_round_trip(self):
+        for label, payload, expected in (
+            ("absent", self.ledger(), frozenset()),
+            ("listed", self.ledger() | {"disqualified": ["ana", "ben"]}, frozenset({"ana", "ben"})),
+        ):
+            with self.subTest(label):
+                directory = self.directory / label
+                season_ratings.write_ledger(directory, payload)
+                self.assertEqual(season_ratings.load_ledgers(directory)[1].disqualified, expected)
+
     def test_a_missing_directory_holds_no_ledgers(self):
         self.assertEqual(season_ratings.load_ledgers(self.directory), {})
 
@@ -189,6 +199,11 @@ class LedgerFileTests(unittest.TestCase):
             "twice": self.ledger(
                 races=[{"r": "alttpr-ladder/x", "mode": "simple", "e": [["ana", 1, 1], ["ana", 2, 2]]}]
             ),
+            "no one disqualified": self.ledger() | {"disqualified": []},
+            "disqualified not a list": self.ledger() | {"disqualified": "ana"},
+            "disqualified not IDs": self.ledger() | {"disqualified": ["ana", 7]},
+            "disqualified unsorted": self.ledger() | {"disqualified": ["ben", "ana"]},
+            "disqualified twice": self.ledger() | {"disqualified": ["ana", "ana"]},
         }
         for label, payload in cases.items():
             with self.subTest(label):
@@ -223,6 +238,21 @@ class LockSeasonsTests(unittest.TestCase):
         # The fixture racers aren't the real ones, so the committed overrides can't apply.
         self.overrides_path = self.root / "badge-overrides.json"
         self.overrides_path.write_text(json.dumps({"schema_version": 1, "overrides": []}))
+        self.race_overrides_path = self.root / "race-overrides.json"
+        self.disqualify()
+
+    def disqualify(self, *disqualifications):
+        """Write the race overrides file with these (racer, season) pairs."""
+        self.race_overrides_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "disqualifications": [
+                        {"racer": racer, "season": season} for racer, season in disqualifications
+                    ],
+                }
+            )
+        )
 
     def archive(self, races, rows):
         for item in races:
@@ -245,15 +275,21 @@ class LockSeasonsTests(unittest.TestCase):
                 directory / f"season-{season}.json",
             )
 
-    def build(self):
+    def build(self, ledger_dir=None):
         return build_stats.build(
-            self.archive_dir, *self.outputs, badge_overrides_path=self.overrides_path
+            self.archive_dir,
+            *self.outputs,
+            ledger_dir=ledger_dir,
+            badge_overrides_path=self.overrides_path,
+            race_overrides_path=self.race_overrides_path,
         )[1]
 
     def lock(self, participants, now, ledger_dir=None):
         """Lock what is ready, as `build_stats.main` does with the inputs it loaded."""
         ledger_dir = self.ledger_dir if ledger_dir is None else ledger_dir
-        inputs = build_stats.load_archive_inputs(self.archive_dir, ledger_dir)
+        inputs = build_stats.load_archive_inputs(
+            self.archive_dir, ledger_dir, self.race_overrides_path
+        )
         return season_ratings.lock_seasons(
             ledger_dir,
             participants,
@@ -261,6 +297,7 @@ class LockSeasonsTests(unittest.TestCase):
             rows=inputs.schedule,
             envelopes=inputs.envelopes,
             ledgers=inputs.ledgers,
+            disqualified=race_overrides.by_season(inputs.disqualifications),
         )
 
     def test_the_ledger_sits_beside_the_archive(self):
@@ -299,6 +336,18 @@ class LockSeasonsTests(unittest.TestCase):
             self.lock(rebuilt, LATE),
             [(2, "the next season has not started")],
         )
+
+    def test_a_ledger_records_its_seasons_disqualified_racers_only_when_there_are_some(self):
+        self.archive(season_races(), schedule())
+        for disqualifications, expected in (((), None), ((("ben", 1), ("ana", 1), ("cid", 2)), ["ana", "ben"])):
+            with self.subTest(disqualifications=disqualifications):
+                self.disqualify(*disqualifications)
+                ledger_dir = self.root / f"ledgers-{len(disqualifications)}"
+                self.lock(self.build(), LATE, ledger_dir)
+                ledger = json.loads((ledger_dir / "season-1.json").read_text(encoding="utf-8"))
+                self.assertEqual(ledger.get("disqualified"), expected)
+                # The ledger agrees with the file it was locked from, so the build accepts it.
+                self.assertIn(1, {race_row.get("s") for race_row in self.build(ledger_dir)["races"]})
 
     def test_a_season_awaiting_recording_stays_open(self):
         self.archive(season_races(recorded=False), schedule())

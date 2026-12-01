@@ -8,7 +8,7 @@ A static dashboard for the ALTTPR Step Ladder category on racetime.gg.
 ## The most important rules
 
 1. **Never hand-edit generated files. Regenerate them; the tests check.**
-   - `site/data/*.json`: `python3 scripts/build_stats.py`. `test_matches_a_rebuild_from_the_archive` rebuilds them from the committed inputs (`archive/`, `season-ratings/`, `season-names.json`, `badge-overrides.json`, `assets/pokemon/`) and fails on any difference but `generated_at`.
+   - `site/data/*.json`: `python3 scripts/build_stats.py`. `test_matches_a_rebuild_from_the_archive` rebuilds them from the committed inputs (`archive/`, `season-ratings/`, `season-names.json`, `badge-overrides.json`, `race-overrides.json`, `assets/pokemon/`) and fails on any difference but `generated_at`.
    - `site/avatars/`: `python3 scripts/avatar_mirror.py`, after `build_stats.py`. It downloads racetime.gg avatars, converts them to WebP (128 px, plus a 256 px face-off copy), and copies Pokémon sprites from `assets/pokemon/`. Never add, edit, delete or hand-pick a file there.
    - `assets/pokemon/pokedex.json`: `python3 scripts/pokemon_avatars.py --refresh-pokedex`.
    - `assets/pokemon/*.png`: `python3 scripts/pokemon_images.py`, from the originals in `_tmp_assets/pokemon/`. Run `avatar_mirror.py` after.
@@ -49,7 +49,7 @@ A static dashboard for the ALTTPR Step Ladder category on racetime.gg.
 | `docs/definitions.md` | Included race, Eastern Time, finisher, winner, slot, season | `schedule_archive.py` (join, seasons) |
 | `docs/archive.md` | Archive files, sync, names, avatar observations, bios, schedule mirror | `race_archive.py`, `racer_bios.py`, `schedule_archive.py` |
 | `docs/racetime-api.md` | racetime.gg endpoints and fields read | `race_archive.py`, `racer_bios.py` |
-| `docs/datasets.md` | `site/data` files, schedule metrics, season locking and ledgers, chest counts | `build_stats.py`, `participant_stats.py`, `season_ratings.py`, `season_names.py`, `comment_stats.py` |
+| `docs/datasets.md` | `site/data` files, schedule metrics, season locking and ledgers, chest counts | `build_stats.py`, `participant_stats.py`, `season_ratings.py`, `season_names.py`, `race_overrides.py`, `comment_stats.py` |
 | `docs/highlights.md` | Tags, badges, badges given by hand, streaks, presets, records, claims, facts, featured racer | `highlights.py`, `badge_images.py`, `badge_overrides.py`, `featured.py` |
 | `docs/avatars.md` | Avatar mirror, Pokémon avatars, sprites, avatar changes | `avatar_mirror.py`, `pokemon_avatars.py`, `pokemon_images.py` |
 | `docs/dashboard.md` | Everything the page shows and does | `site/` |

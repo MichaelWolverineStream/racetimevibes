@@ -318,6 +318,7 @@ def build_participant_payload(
     schedule_modes: list[JsonObject] | None = None,
     season_names: Mapping[int, str] | None = None,
     badge_overrides: Sequence[badge_overrides_module.Override] | None = None,
+    featured_barred: frozenset[str] = frozenset(),
     preset_slots: list[JsonObject] | None = None,
     schedule_counted_through: str | None = None,
 ) -> JsonObject:
@@ -342,6 +343,8 @@ def build_participant_payload(
 
     `badge_overrides` are badges given by hand (see `badge_overrides`): each unlocks in
     its racer's last race on its date, and its note is published in `badge_notes`.
+    `featured_barred` are user IDs never picked as the Featured racer (see
+    `featured.replay`).
 
     `preset_slots` are the build's per season, mode and preset slot counts, published
     in `preset_slots` as rows [season, mode index, preset, scheduled, started] with the
@@ -587,7 +590,7 @@ def build_participant_payload(
         "facts": derived["facts"],
         # The coming featured racers, each with their current bio (see featured.published).
         "featured": featured.published(
-            races, [player["id"] for player in players], modes, bios or {}
+            races, [player["id"] for player in players], modes, bios or {}, featured_barred
         ),
         "rating": ratings.params,
         "seasons": season_ratings.published_seasons(

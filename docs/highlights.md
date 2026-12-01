@@ -231,6 +231,7 @@ The [Featured daily racer](dashboard.md#featured-daily-racer) is one racer a day
 
   - A badge's rarity uses the badge tags' 2% and 10% thresholds (see [Race tags](#race-tags)), but on the share at the end of D−2: the racers holding it by then over the racers who had entered a race by then. Today's share would change past picks.
 - **Excluded:**
+  - Anyone [disqualified by hand](datasets.md#disqualifications-by-hand) in `race-overrides.json`, on every day, while their entry exists. Adding one can change today's and the coming picks: the one exception to a pick never changing once its day has begun.
   - Anyone in a top 3 of any category at the end of D−2, all time or in the season of the newest race by then. The categories are the [top-rated banner's](dashboard.md#top-rated-banner): overall and every mode but `unknown`. Ranks are competition ranks, so ties can put more than three racers in a top 3. On a new season's first two days, the season's top 3 is still the one the previous season ended with.
   - Anyone featured in the 27 days before D, so nobody is featured twice within 28 days.
 - **Draw:** each ticket t of a racer with user ID U scores the first 8 bytes, big-endian, of the SHA-256 of `featured 1 D U t`, with D as `YYYY-MM-DD` and t counting from 0. The highest-scoring ticket wins, and a tie goes to the lower user ID. A day with no one left has no pick, and the section is hidden.

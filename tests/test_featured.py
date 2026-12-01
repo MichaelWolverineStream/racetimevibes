@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from scripts import featured
+from scripts import featured, race_overrides
 
 
 DAY_ZERO = date(2026, 3, 1)
@@ -111,6 +111,15 @@ class ReplayTests(unittest.TestCase):
         with mock.patch.object(featured, "COOLDOWN_DAYS", 1):
             picks = featured.replay(races, ids(5), MODES)
         self.assertEqual({pick.player for pick in picks}, {3})
+
+    def test_a_barred_racer_is_never_featured(self):
+        races = [leaders(), race(5, [entry(3), entry(4)], tags=[["pb", p, 1, 2] for p in (3, 4)])]
+        user_ids = ids(5)
+        with mock.patch.object(featured, "COOLDOWN_DAYS", 1):
+            free = featured.replay(races, user_ids, MODES)
+            barred = featured.replay(races, user_ids, MODES, frozenset({user_ids[3]}))
+        self.assertIn(3, {pick.player for pick in free})
+        self.assertEqual({pick.player for pick in barred}, {4})
 
     def test_a_mode_leader_is_excluded_but_not_an_unknown_mode_leader(self):
         races = [
@@ -258,7 +267,8 @@ class CommittedFeaturedTests(unittest.TestCase):
         cls.data = json.loads(PARTICIPANTS_PATH.read_text(encoding="utf-8"))
         cls.races = cls.data["races"]
         cls.user_ids = [player["id"] for player in cls.data["players"]]
-        cls.picks = featured.replay(cls.races, cls.user_ids, cls.data["modes"])
+        barred = frozenset(disqualification.racer for disqualification in race_overrides.load())
+        cls.picks = featured.replay(cls.races, cls.user_ids, cls.data["modes"], barred)
 
     def test_there_are_picks(self):
         self.assertGreater(len(self.picks), 300)

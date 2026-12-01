@@ -33,6 +33,8 @@ except ImportError:
 
 LEDGER_DIRECTORY = "season-ratings"
 LEDGER_SCHEMA_VERSION = 1
+# Every ledger's keys. A ledger may add `disqualified` (see `ledger_payload`).
+LEDGER_KEYS = frozenset({"schema_version", "season", "start", "end", "rating", "races"})
 LEDGER_FILE = re.compile(r"season-(\d+)\.json")
 # A season locks only once this many slots follow the next season's start and none of
 # them is the season's own. A misfiled slot that put the next season's start too early
@@ -60,6 +62,8 @@ class Ledger:
     start: datetime
     end: datetime
     races: dict[str, LedgerRace]  # by race slug, in race order
+    # The racers race-overrides.json disqualified in the season when it locked.
+    disqualified: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -225,11 +229,14 @@ def lock_seasons(
     rows: list[JsonObject],
     envelopes: list[JsonObject],
     ledgers: Mapping[int, Ledger],
+    disqualified: Mapping[int, frozenset[str]],
 ) -> list[tuple[int, str | None]]:
     """Lock every season without a ledger that is ready, from the payload just built.
 
     `rows` is the ladder schedule, `envelopes` the archived races and `ledgers` the
-    ledgers in `ledger_dir`, all as the build read them. Returns `(season, reason)`
+    ledgers in `ledger_dir`, all as the build read them. `disqualified` holds the
+    racers race-overrides.json disqualifies, by season; a ledger records its season's,
+    so the file can never change a locked season unnoticed. Returns `(season, reason)`
     for every season in the payload without a ledger before this call: the reason it
     is not locked yet, or None if it was locked now.
     """
@@ -258,7 +265,14 @@ def lock_seasons(
             end = next(start for number, start in starts if number > season)
             write_ledger(
                 ledger_dir,
-                ledger_payload(season, span_starts[season], end, participants, season_races),
+                ledger_payload(
+                    season,
+                    span_starts[season],
+                    end,
+                    participants,
+                    season_races,
+                    disqualified.get(season, frozenset()),
+                ),
             )
         outcomes.append((season, reason))
     return outcomes
@@ -270,11 +284,17 @@ def ledger_payload(
     end: datetime,
     participants: JsonObject,
     races: list[JsonObject],
+    disqualified: frozenset[str] = frozenset(),
 ) -> JsonObject:
-    """Return a season's ledger from the published payload's races of that season."""
+    """Return a season's ledger from the published payload's races of that season.
+
+    `disqualified` are the racers race-overrides.json disqualifies in the season. The
+    ledger lists them, sorted, only when there are any, so a season without one locks
+    to the same bytes as before disqualifications existed.
+    """
     players = participants["players"]
     modes = participants["modes"]
-    return {
+    payload = {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "season": season,
         "start": race_archive._format_timestamp(start),
@@ -289,6 +309,9 @@ def ledger_payload(
             for race in races
         ],
     }
+    if disqualified:
+        payload["disqualified"] = sorted(disqualified)
+    return payload
 
 
 # Ledger files -----------------------------------------------------------------
@@ -352,7 +375,7 @@ def parse_ledger(payload: Any, label: str) -> Ledger:
     """Validate a ledger's JSON and return it, or raise SeasonLedgerError."""
     if (
         not isinstance(payload, dict)
-        or set(payload) != {"schema_version", "season", "start", "end", "rating", "races"}
+        or set(payload) - {"disqualified"} != LEDGER_KEYS
         or payload["schema_version"] != LEDGER_SCHEMA_VERSION
         or not _is_int(payload["season"])
         or payload["season"] < 1
@@ -396,4 +419,14 @@ def parse_ledger(payload: Any, label: str) -> Ledger:
         races[race["r"]] = LedgerRace(race["mode"], points)
     if not races:
         raise SeasonLedgerError(f"{label} holds no races")
-    return Ledger(payload["season"], start, end, races)
+    disqualified = payload.get("disqualified", [])
+    if "disqualified" in payload and (
+        not isinstance(disqualified, list)
+        or not disqualified
+        or not all(isinstance(racer, str) and racer for racer in disqualified)
+        or disqualified != sorted(set(disqualified))
+    ):
+        raise SeasonLedgerError(
+            f"{label} disqualified must be a non-empty, sorted list of distinct user IDs"
+        )
+    return Ledger(payload["season"], start, end, races, frozenset(disqualified))
