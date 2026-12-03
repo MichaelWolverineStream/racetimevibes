@@ -835,16 +835,16 @@ BADGES = (
     Badge(
         "step_letter",
         "Step Letter",
-        f"Be in a race of {STEP_LETTER_MIN_FIELD} or more where everyone finished "
-        "in alphabetical order.",
+        f"Be in a race of {STEP_LETTER_MIN_FIELD} or more whose results are "
+        "in alphabetical order, DNFs last.",
         earned=lambda m: m.player in m.step_letter,
         repeatable=True,
     ),
     Badge(
         "rettel_pets",
         "Rettel Pets",
-        f"Be in a race of {STEP_LETTER_MIN_FIELD} or more where everyone finished "
-        "in reverse alphabetical order.",
+        f"Be in a race of {STEP_LETTER_MIN_FIELD} or more whose results are "
+        "in reverse alphabetical order, DNFs last.",
         earned=lambda m: m.player in m.rettel_pets,
         repeatable=True,
     ),
@@ -933,19 +933,26 @@ def _retimed(timed: list[Any]) -> set[int]:
 
 
 def _alphabetical_fields(entries: list[Any], n: int, names: dict[int, str]) -> tuple[set[int], set[int]]:
-    """Return every entrant twice: when all of a big enough field finished in alphabetical order, and when in reverse.
+    """Return every entrant twice: when a big enough field ended in alphabetical order, and when in reverse.
 
-    Each set is empty unless its order holds. `names` holds each entrant's name as
-    archived with the race, so a later rename never changes the outcome.
+    Each set is empty unless its order holds. Non-finishers (DNF or DQ) come after the
+    last finisher, in any order among themselves, so each order lists them as fits it.
+    At least one entrant must finish, or an all-DNF field would hold both orders.
+    `names` holds each entrant's name as archived with the race, so a later rename
+    never changes the outcome.
     """
     if n < STEP_LETTER_MIN_FIELD or len(entries) != n:
         return set(), set()
-    if not all(_is_finisher(e[1], e[2]) for e in entries):
+    finishers = sorted((e for e in entries if _is_finisher(e[1], e[2])), key=lambda e: e[1])
+    if not finishers:
         return set(), set()
-    ordered = [names[e[0]].casefold() for e in sorted(entries, key=lambda e: e[1])]
+    placed = [names[e[0]].casefold() for e in finishers]
+    unplaced = sorted(names[e[0]].casefold() for e in entries if not _is_finisher(e[1], e[2]))
+    forward_order = placed + unplaced
+    backward_order = placed + unplaced[::-1]
     everyone = {e[0] for e in entries}
-    forward = everyone if ordered == sorted(ordered) else set()
-    backward = set(everyone) if ordered == sorted(ordered, reverse=True) else set()
+    forward = everyone if forward_order == sorted(forward_order) else set()
+    backward = set(everyone) if backward_order == sorted(backward_order, reverse=True) else set()
     return forward, backward
 
 
@@ -1966,7 +1973,7 @@ def _facts(
             [
                 "",
                 count(alphabetical_races),
-                f" {noun(alphabetical_races, 'race')} {verb} finished in perfect alphabetical order.",
+                f" {noun(alphabetical_races, 'race')} {verb} ended in perfect alphabetical order.",
             ]
         )
 

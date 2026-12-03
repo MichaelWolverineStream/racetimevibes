@@ -1275,14 +1275,12 @@ class BadgeTests(unittest.TestCase):
         shuffled = run([record(finishes, names={**names, 0: "zed"})])
         self.assertNotIn("step_letter", shuffled["players"][0]["badges"])
 
-    def test_step_letter_needs_every_entrant_to_finish_and_be_identified(self):
+    def test_step_letter_needs_every_entrant_identified(self):
         names = {p: "abcde"[p] for p in range(5)}
-        with_dnf = record([done(p, p + 1, 3000.0 + p) for p in range(4)] + [dnf(4)], names=names)
         anonymous = record([done(p, p + 1, 3000.0 + p) for p in range(5)], n=6, names=names)
-        for race in (with_dnf, anonymous):
-            result = run([race])
-            for player in range(5):
-                self.assertNotIn("step_letter", result["players"][player]["badges"])
+        result = run([anonymous])
+        for player in range(5):
+            self.assertNotIn("step_letter", result["players"][player]["badges"])
 
     def test_step_letter_needs_a_field_of_five(self):
         names = {p: "abcde"[p] for p in range(4)}
@@ -1302,12 +1300,32 @@ class BadgeTests(unittest.TestCase):
     def test_rettel_pets_needs_a_full_field_of_five(self):
         names = {p: "edcba"[p] for p in range(5)}
         four = record([done(p, p + 1, 3000.0 + p) for p in range(4)], names=names)
-        with_dnf = record([done(p, p + 1, 3000.0 + p) for p in range(4)] + [dnf(4)], names=names)
         anonymous = record([done(p, p + 1, 3000.0 + p) for p in range(5)], n=6, names=names)
-        for race in (four, with_dnf, anonymous):
+        for race in (four, anonymous):
             result = run([race])
             for player in range(5):
                 self.assertNotIn("rettel_pets", result["players"][player]["badges"])
+
+    def test_alphabetical_badges_put_non_finishers_last_in_any_order(self):
+        # Players 3 (DNF) and 4 (DQ) are listed against the earned order in both earning rows.
+        entries = [done(0, 1, 3000.0), done(1, 2, 3001.0), done(2, 3, 3002.0), dnf(3), dq(4)]
+        rows = (("abced", "step_letter"), ("edcab", "rettel_pets"), ("abdce", None))
+        for letters, earned in rows:
+            with self.subTest(letters=letters):
+                result = run([record(entries, names=dict(enumerate(letters)))])
+                for player in range(5):
+                    badges = result["players"][player]["badges"]
+                    for badge in ("step_letter", "rettel_pets"):
+                        if badge == earned:
+                            self.assertEqual(badges[badge], 0)
+                        else:
+                            self.assertNotIn(badge, badges)
+
+    def test_alphabetical_badges_need_a_finisher(self):
+        result = run([record([dnf(p) for p in range(5)], names=dict(enumerate("abcde")))])
+        for player in range(5):
+            self.assertNotIn("step_letter", result["players"][player]["badges"])
+            self.assertNotIn("rettel_pets", result["players"][player]["badges"])
 
     def test_alphabetical_badges_read_race_time_names_not_current_names(self):
         finishes = [done(p, p + 1, 3000.0 + p) for p in range(5)]

@@ -101,8 +101,8 @@ Each badge records the index of the race that unlocked it. A repeatable badge al
 | Rando Sicko | Finish 5 races in a 24-hour period. | |
 | Touched Grass | Enter a race after 30 or more days away, counting from 2026-08-01. | Yes |
 | Yap | Comment on 11 races in a row. | Yes |
-| Step Letter | Be in a race of 5 or more where everyone finished in alphabetical order. | Yes |
-| Rettel Pets | Be in a race of 5 or more where everyone finished in reverse alphabetical order. | Yes |
+| Step Letter | Be in a race of 5 or more whose results are in alphabetical order, DNFs last. | Yes |
+| Rettel Pets | Be in a race of 5 or more whose results are in reverse alphabetical order, DNFs last. | Yes |
 | Pandamonium | Finish one race in Season 11. | |
 | Badger | Collect 30 badges. | |
 
@@ -119,7 +119,7 @@ A badge is either a counter, which unlocks when a count reaches its target, or a
 - **Connoisseur:** distinct seed presets finished. A preset is one row of the published preset list, so a name that two modes share, such as MMMM (Not Slow), counts twice.
 - **Rival:** finishes ahead of one opponent, across all modes. Like an H2H win, it counts each opponent who placed lower or didn't finish. An equal place counts for neither racer.
 - **Déjà Vu:** two finishes with the same time in whole seconds, the precision the page shows, in any modes. It unlocks on the second of them.
-- **Lanterne Rouge:** named after the last-placed rider of the Tour de France. The field is at least 10, every entrant is identified and finished, as for Step Letter, and the finisher whose place equals the field earns it.
+- **Lanterne Rouge:** named after the last-placed rider of the Tour de France. The field is at least 10, every entrant is identified and finished, and the finisher whose place equals the field earns it.
 - **What?:** any entry in the mystery mode counts, DNFs included.
 - **Yap:** the racer's own races in order, DNFs included, each with a comment that isn't blank, the same comments that `comments.json` publishes. A race without one ends the run. Only whether a comment exists reaches `highlights.py`; its text never enters `participants.json`.
 - **Touched Grass:** the racer needs an earlier race, and the gap since it is counted only from 2026-08-01, so a break that started before then counts from that date and the earliest unlock is 2026-08-31. Any entry counts as the return, DNFs included.
@@ -131,7 +131,7 @@ A badge is either a counter, which unlocks when a count reaches its target, or a
 - **Jet Seed and Jet Lag:** the seed preset is named exactly Casual Boots.
 - **Both Ends:** one mystery finish under 30 minutes and another over 130 minutes, in either order. It unlocks on the race that completes the pair.
 - **Grocery Stick:** the field is odd and at least 5, and the finisher whose place is the middle one, `(field + 1) / 2`, earns it.
-- **Step Letter:** the field is at least 5, every entrant is identified and finished, and the names in place order never decrease when compared without case. Every entrant earns it.
+- **Step Letter:** the field is at least 5, every entrant is identified, at least one finished, and the names in place order never decrease when compared without case. Non-finishers, DNF or DQ, come after the last finisher, in any order among themselves. Every entrant earns it, non-finishers included.
 - **Rettel Pets:** Step Letter's rule with the names in place order never increasing.
 - **Names for Step Letter and Rettel Pets:** each entrant's name as archived with that race, normally within hours of it, not their current name, so a later rename never adds or removes either badge. The archive was first filled in bulk on 2026-10-27, so earlier races carry the names racers had on that date.
 - **God Route:** places 1 and 2 are both timed and more than 10 minutes apart, using the exact times, and the field is at least 7. "Top-rated" is the entrant with the best pre-race overall rating among those who are not provisional and raced in the previous 90 days. When no entrant qualifies, the winner earns it.
