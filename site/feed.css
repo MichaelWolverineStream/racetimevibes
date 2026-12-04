@@ -181,6 +181,9 @@
 }
 
 .feed-row {
+  /* The width the line keeps right of its time column: the field, tags and toggle tracks and their gaps. It must
+     match .feed-row__line's template at each width; the drawer's columns after its time add up to it. */
+  --feed-trail: calc(64px + 230px + 28px + 3 * 10px);
   border-bottom: 1px solid var(--grid);
 }
 
@@ -378,6 +381,11 @@
   container: feed / inline-size;
 }
 
+/* Must match the racer line's template: the field, chests, tags, delta and toggle tracks and their gaps. */
+.feed-row--racer {
+  --feed-trail: calc(64px + 116px + 200px + 44px + 28px + 5 * 10px);
+}
+
 .feed-row--racer .feed-row__line {
   grid-template-columns: 96px 108px 112px 24px minmax(0, 1fr) 76px 64px 116px minmax(0, 200px) 44px 28px;
   grid-template-areas: "when mode preset place comment time field chests tags delta toggle";
@@ -417,6 +425,20 @@
   white-space: nowrap;
 }
 
+/* An open race's line keeps only its metadata, and the entrants below show the results. The field size moves into
+   the winner's place, or the racer's own comment's on a racer page, so the metadata reads as one run. */
+.feed-row--open > .feed-row__line > :is(.feed-row__winner, .feed-row__place, .feed-row__comment, .feed-row__time, .feed-row__chests, .feed-row__tags, .feed-row__delta) {
+  display: none;
+}
+
+.feed-row--open > .feed-row__line > .feed-row__field {
+  grid-area: winner;
+}
+
+.feed-row--racer.feed-row--open > .feed-row__line > .feed-row__field {
+  grid-area: comment;
+}
+
 /* Marked: the viewer is in this race (home), shared it with the page's racer, or is this entrant. Hover keeps
    the same wash, as a deeper one would fail contrast. The bar and wash bleed into the feed's margin, as the
    focus entrant's do, so the new-race dot and the columns keep their places. */
@@ -446,8 +468,10 @@
 }
 
 /* Expanded race */
+
+/* The drawer starts under the line's hour column. */
 .feed-row__detail {
-  padding: 4px 0 16px 62px;
+  padding: 4px 0 16px 18px;
 }
 
 .feed-entrants {
@@ -456,15 +480,77 @@
   list-style: none;
 }
 
-/* The tags column sizes to each row's own tags, up to 40% of the row, then wraps them, so a
-   racer with many tags keeps their name; the fixed columns after it keep times aligned. */
+/* The header and every entrant share one grid. Its tracks are fixed or fr, never sized by content, and those after
+   the time add up to --feed-trail, the width the race's line keeps right of its own time column. Both grids end at
+   the same edge, so each time in the drawer sits exactly under the line's. */
+.feed-entrants__head,
 .feed-entrant {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) fit-content(40%) 80px 64px 72px 56px;
+  grid-template-columns: 44px minmax(0, 2fr) minmax(0, 3fr) 76px 36px 40px 48px calc(var(--feed-trail) - 4 * 10px - 36px - 40px - 48px);
+  grid-template-areas: "place name comment time chests cph delta tags";
   align-items: center;
-  gap: 10px;
+  column-gap: 10px;
+}
+
+.feed-entrants__head {
+  padding: 2px 0 5px;
+  border-bottom: 1px solid var(--grid);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  letter-spacing: var(--label-tracking);
+  line-height: 1.2;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.feed-entrant {
   padding: 4px 0;
   font-size: var(--text-sm);
+}
+
+.feed-entrant__place,
+.feed-entrants__label--place {
+  grid-area: place;
+}
+
+.feed-entrant__name,
+.feed-entrants__label--name {
+  grid-area: name;
+}
+
+.feed-entrant__comment,
+.feed-entrants__label--comment {
+  grid-area: comment;
+}
+
+.feed-entrant__time,
+.feed-entrants__label--time {
+  grid-area: time;
+}
+
+.feed-entrant__chests,
+.feed-entrants__label--chests {
+  grid-area: chests;
+}
+
+.feed-entrant__cph,
+.feed-entrants__label--cph {
+  grid-area: cph;
+}
+
+.feed-entrant__delta,
+.feed-entrants__label--delta {
+  grid-area: delta;
+}
+
+.feed-entrant__tags,
+.feed-entrants__label--tags {
+  grid-area: tags;
+}
+
+.feed-entrants__label--tags {
+  text-align: right;
 }
 
 .feed-entrant__name {
@@ -476,6 +562,15 @@
 
 .feed-entrant__name .racer-link {
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One line, cut with an ellipsis; the tooltip and Inspect race hold the whole comment. */
+.feed-entrant__comment {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -494,7 +589,8 @@
 }
 
 .feed-entrant__chests,
-.feed-entrant__cph {
+.feed-entrant__cph,
+.feed-entrant__delta {
   white-space: nowrap;
 }
 
@@ -502,6 +598,11 @@
   margin-left: 3px;
   color: var(--muted);
   font-size: var(--text-xs);
+}
+
+/* The header names CR and CPH, so the drawer's cells leave their units out until it folds. */
+.feed-entrant .feed-entrant__unit {
+  display: none;
 }
 
 .feed-entrant__delta {
@@ -517,8 +618,7 @@
   margin-top: 10px;
 }
 
-/* Inspect race is a pill like the nav's Face Off: the brand fill, a gold edge, the display face, the race's mode
-   dot and a sheen. */
+/* Inspect race is a pill like the nav's Face Off: the brand fill, a gold edge, the display face and a sheen. */
 .feed-row__inspect {
   position: relative;
   display: inline-flex;
@@ -545,11 +645,6 @@
   transform: translateY(-1px);
   box-shadow: 0 4px 10px color-mix(in srgb, var(--shadow-color) 35%, transparent);
   color: var(--on-brand);
-}
-
-/* The mode's green would otherwise sink into the green fill. */
-.feed-row__inspect .ui-mode-dot {
-  box-shadow: 0 0 0 1.5px var(--on-brand);
 }
 
 .feed-row__inspect-arrow {
@@ -625,16 +720,6 @@
   color: var(--accent);
   font-size: var(--text-xs);
   font-weight: 800;
-}
-
-.feed-row__comments {
-  display: grid;
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.feed-row__comments:empty {
-  display: none;
 }
 
 /* Sidebar */
@@ -1184,9 +1269,14 @@
 
 /* Narrow feed: rows fold onto more lines as the feed itself narrows, which depends on
    whether the sidebar is open, not just on the viewport. */
+/* From 720px the tags track always reaches its 200px (118px is the winner's share then), so --feed-trail holds. */
 @container feed (max-width: 899px) {
+  .feed-row {
+    --feed-trail: calc(64px + 200px + 28px + 3 * 10px);
+  }
+
   .feed-row__line {
-    grid-template-columns: 8px 44px 112px minmax(140px, 1fr) 76px 64px minmax(0, 200px) 28px;
+    grid-template-columns: 8px 44px 112px minmax(118px, 1fr) 76px 64px minmax(0, 200px) 28px;
     grid-template-areas:
       "new hour mode winner time field tags toggle"
       "new hour preset winner time field tags toggle";
@@ -1218,61 +1308,9 @@
     column-gap: 8px;
   }
 
-  .feed-row__detail {
-    padding-left: 0;
-  }
-
-  /* The tags drop to their own line under the name, so names keep their width. */
-  .feed-entrant {
-    grid-template-columns: 26px auto minmax(0, 1fr) auto 40px;
-    grid-template-areas:
-      "place name name time delta"
-      ". chests cph . ."
-      ". tags tags tags tags";
-    gap: 0 6px;
-  }
-
-  .feed-entrant__place {
-    grid-area: place;
-  }
-
-  .feed-entrant__name {
-    grid-area: name;
-  }
-
-  /* A margin, not a row gap, so rows without tags keep their height. */
-  .feed-entrant__tags {
-    grid-area: tags;
-    justify-content: flex-start;
-    margin-top: 2px;
-  }
-
-  .feed-entrant__tags:empty,
-  .feed-entrant__chests:empty,
-  .feed-entrant__cph:empty {
-    display: none;
-  }
-
-  /* Chests and CPH sit under the name; the margin, like the tags', only applies when they are filled. */
-  .feed-entrant__chests,
-  .feed-entrant__cph {
-    margin-top: 2px;
-  }
-
-  .feed-entrant__time {
-    grid-area: time;
-  }
-
-  .feed-entrant__chests {
-    grid-area: chests;
-  }
-
-  .feed-entrant__cph {
-    grid-area: cph;
-  }
-
-  .feed-entrant__delta {
-    grid-area: delta;
+  /* The field already sits beside the preset here, so an open race leaves it there. */
+  .feed-row--open > .feed-row__line > .feed-row__field {
+    grid-area: field;
   }
 }
 
@@ -1280,6 +1318,10 @@
    line, and the comment and tags move down. Their row has more columns than the home feed's, so
    the first fold comes earlier, before the tags track leaves the comment no room. */
 @container feed (max-width: 1099px) {
+  .feed-row--racer {
+    --feed-trail: calc(116px + 44px + 28px + 3 * 10px);
+  }
+
   .feed-row--racer .feed-row__line {
     grid-template-columns: 96px 24px 112px minmax(0, 1fr) 76px 116px 44px 28px;
     grid-template-areas:
@@ -1301,6 +1343,11 @@
       "when place comment comment comment toggle"
       "when place tags chests chests toggle";
   }
+
+  /* The field already sits beside the preset here, so an open race leaves it there. */
+  .feed-row--racer.feed-row--open > .feed-row__line > .feed-row__field {
+    grid-area: field;
+  }
 }
 
 @container feed (max-width: 479px) {
@@ -1313,6 +1360,73 @@
       "place comment comment toggle"
       "place tags chests toggle";
     column-gap: 8px;
+  }
+}
+
+/* Expanded race tiers: after every line tier, widest first, so a narrower tier wins. */
+
+/* A racer line this narrow keeps too little room right of its time for tags, so they drop to a line of their own
+   under the comment, and the header leaves out their label. */
+@container feed (max-width: 1099px) {
+  .feed-row--racer .feed-entrants__head,
+  .feed-row--racer .feed-entrant {
+    grid-template-areas:
+      "place name comment time chests cph delta ."
+      ". . tags tags tags tags tags tags";
+  }
+
+  .feed-row--racer .feed-entrants__label--tags,
+  .feed-row--racer .feed-entrant__tags:empty {
+    display: none;
+  }
+
+  .feed-row--racer .feed-entrant__tags {
+    justify-content: flex-start;
+    margin-top: 2px;
+  }
+}
+
+/* Too narrow for columns: each entrant folds onto lines of its own, and with no header the units come back. The
+   time and points tracks match the home line's last two at this width, so times still line up there. Margins, not a
+   row gap, so a line left empty takes no room. */
+@container feed (max-width: 719px) {
+  .feed-row__detail {
+    padding-left: 0;
+  }
+
+  .feed-row .feed-entrants__head {
+    display: none;
+  }
+
+  .feed-row .feed-entrant {
+    grid-template-columns: 26px auto minmax(0, 1fr) 76px 28px;
+    grid-template-areas:
+      "place name name time delta"
+      ". comment comment comment comment"
+      ". chests cph . ."
+      ". tags tags tags tags";
+  }
+
+  .feed-row .feed-entrant__comment,
+  .feed-row .feed-entrant__chests,
+  .feed-row .feed-entrant__cph,
+  .feed-row .feed-entrant__tags {
+    margin-top: 2px;
+  }
+
+  .feed-row .feed-entrant__comment:empty,
+  .feed-row .feed-entrant__chests:empty,
+  .feed-row .feed-entrant__cph:empty,
+  .feed-row .feed-entrant__tags:empty {
+    display: none;
+  }
+
+  .feed-row .feed-entrant__tags {
+    justify-content: flex-start;
+  }
+
+  .feed-entrant .feed-entrant__unit {
+    display: inline;
   }
 }
 

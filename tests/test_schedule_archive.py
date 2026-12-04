@@ -496,6 +496,19 @@ class UpcomingSlotsTests(unittest.TestCase):
         result = schedule_archive.upcoming_slots(self.rows(), self.after(0), 2)
         self.assertEqual([row["id"] for row in result], [3, 1])
 
+    def test_latest_started_is_the_last_slot_at_or_before_in_time_then_id_order(self):
+        cases = [
+            ("between slots", 250, 2),
+            ("exactly at a slot", 300, 5),
+            ("a tie in time goes to the higher id", 200, 2),
+            ("after every slot", 5000, 9),
+            ("before every slot", 99, None),
+        ]
+        for name, seconds, expected in cases:
+            with self.subTest(name):
+                latest = schedule_archive.latest_started_slot(self.rows(), self.after(seconds))
+                self.assertEqual(None if latest is None else latest["id"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

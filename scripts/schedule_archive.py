@@ -405,6 +405,12 @@ def upcoming_slots(rows: list[JsonObject], after: datetime, limit: int) -> list[
     return later[:limit]
 
 
+def latest_started_slot(rows: list[JsonObject], at: datetime) -> JsonObject | None:
+    """Return the last slot at or before `at`, in (time, id) order, or None."""
+    started = [row for row in rows if slot_time(row) <= at]
+    return max(started, key=lambda row: (int(row["time"]), row["id"]), default=None)
+
+
 # Sync -------------------------------------------------------------------------
 
 

@@ -1622,16 +1622,17 @@ class UpcomingPayloadTests(unittest.TestCase):
             **kwargs,
         )
 
-    def test_rows_are_anchored_on_the_newest_race_and_capped(self):
+    def test_rows_are_the_slot_at_the_newest_race_then_a_capped_run_after_it(self):
         base = int(datetime(2026, 9, 17, 20, tzinfo=UTC).timestamp())
         rows = [
             {"id": number, "raceId": None, "season": 1, "time": str(base + 3600 * (number - 2)), "mode": 1}
             for number in range(1, participant_stats.UPCOMING_SLOTS + 10)
         ]
         upcoming = self.result(rows)["upcoming"]
-        self.assertEqual(len(upcoming), participant_stats.UPCOMING_SLOTS)
-        # Slot 2 starts exactly with the race and slot 1 before it: both are left out.
-        self.assertEqual(upcoming[0][0], base + 3600)
+        self.assertEqual(len(upcoming), participant_stats.UPCOMING_SLOTS + 1)
+        # Slot 2 starts exactly with the race, so it is the latest started slot; slot 1 is left out.
+        self.assertEqual(upcoming[0][0], base)
+        self.assertEqual(upcoming[1][0], base + 3600)
         self.assertEqual(upcoming, sorted(upcoming))
 
     def test_season_comes_from_the_rule_and_modes_map_to_indexes(self):
@@ -1653,6 +1654,8 @@ class UpcomingPayloadTests(unittest.TestCase):
         self.assertEqual(
             result["upcoming"],
             [
+                # The latest slot at or before the newest race, which started on 2026-09-17.
+                [stamp("2026-09-11T20:00:00Z"), "Open", simple, 2],
                 # The entrance category is not published, as no race was run in it.
                 [stamp("2026-09-18T20:00:00Z"), "Entrance Open", None, 2],
                 # Filed under season 1, but the rule puts it in season 2's span.

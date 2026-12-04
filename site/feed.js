@@ -468,6 +468,7 @@ const Feed = (() => {
     return node;
   }
 
+  // The cells follow the drawer's header: rank, racer, comment, time, CR, CPH, points, tags.
   function entrantRow(race, raceIndex, entry, entryIndex) {
     const [playerIndex, place, status, seconds] = entry;
     const row = UI.markRacers(element("li", "feed-entrant"), [playerIndex]);
@@ -479,45 +480,65 @@ const Feed = (() => {
     nameCell.append(UI.avatar(playerIndex, 20), playerLink(playerIndex, "racer-link"));
     const timeCell = element("span", "feed-entrant__time");
     timeCell.appendChild(resultTime(status, seconds));
-    const chestsCell = element("span", "feed-entrant__chests");
-    const perHourCell = element("span", "feed-entrant__cph");
     const deltaCell = element("span", "feed-entrant__delta");
     const delta = ratingDeltaNode(raceIndex, entryIndex);
     if (delta) {
       deltaCell.appendChild(delta);
     }
-    row.append(placeCell, nameCell, entrantTagCell(race, playerIndex), timeCell, chestsCell, perHourCell, deltaCell);
+    row.append(
+      placeCell,
+      nameCell,
+      element("span", "feed-entrant__comment"),
+      timeCell,
+      element("span", "feed-entrant__chests"),
+      element("span", "feed-entrant__cph"),
+      deltaCell,
+      entrantTagCell(race, playerIndex),
+    );
     return row;
   }
 
-  function fillRaceComments(race, host) {
+  // Labels for the entrants' columns. The list items carry their own meaning, so screen readers skip these.
+  function entrantsHead() {
+    const head = element("div", "feed-entrants__head");
+    head.setAttribute("aria-hidden", "true");
+    [
+      ["place", "Rank"],
+      ["name", "Racer"],
+      ["comment", "Comment"],
+      ["time", "Time"],
+      ["chests", "CR"],
+      ["cph", "CPH"],
+      ["delta", "Points"],
+      ["tags", "Tags"],
+    ].forEach(([column, label]) => head.appendChild(element("span", `feed-entrants__label feed-entrants__label--${column}`, label)));
+    return head;
+  }
+
+  // Each entrant's comment and chest count live in comments.json, which loads separately, so they fill
+  // in once it arrives. A comment is cut to its column, and its tooltip holds the whole of it.
+  function fillEntrantComments(race, rows) {
     const pending = UI.comments();
     if (!pending) {
       return;
     }
     pending.then((payload) => {
       const entries = payload && payload.races ? payload.races[race.r] : null;
-      (entries || []).forEach(([userId, text]) => {
-        const playerIndex = lookupPlayerIndex(userId);
-        host.appendChild(UI.speech(text, { playerIndex: playerIndex ?? null, size: "compact" }));
-      });
-    });
-  }
-
-  function fillChestCells(race, rows) {
-    const pending = UI.comments();
-    if (!pending) {
-      return;
-    }
-    pending.then((payload) => {
+      const textByUser = new Map((entries || []).map(([userId, text]) => [userId, text]));
       race.e.forEach(([playerIndex, , status, seconds], entryIndex) => {
-        const pace = status === 0 ? UI.chestPace(payload, race.r, participants.players[playerIndex].id, seconds) : null;
-        if (!pace) {
-          return;
-        }
         const row = rows.children[entryIndex];
-        row.querySelector(".feed-entrant__chests").append(String(pace.chests), element("span", "feed-entrant__unit", "CR"));
-        row.querySelector(".feed-entrant__cph").append(String(pace.perHour), element("span", "feed-entrant__unit", "CPH"));
+        const userId = participants.players[playerIndex].id;
+        const text = textByUser.get(userId);
+        if (text) {
+          const cell = row.querySelector(".feed-entrant__comment");
+          cell.textContent = text;
+          bindTooltip(cell, text);
+        }
+        const pace = status === 0 ? UI.chestPace(payload, race.r, userId, seconds) : null;
+        if (pace) {
+          row.querySelector(".feed-entrant__chests").append(String(pace.chests), element("span", "feed-entrant__unit", "CR"));
+          row.querySelector(".feed-entrant__cph").append(String(pace.perHour), element("span", "feed-entrant__unit", "CPH"));
+        }
       });
     });
   }
@@ -536,22 +557,20 @@ const Feed = (() => {
       entrants.appendChild(row);
     });
     // Inspect race first, as a shiny pill: the full story of the race, on a page of its own. The arrow is
-    // decoration, so the link's accessible name is "Inspect race".
+    // decoration, so the link's accessible name is "Inspect race". No mode dot: dots mean modes and badges.
     const links = element("div", "feed-row__links");
     const inspect = element("a", "feed-row__inspect");
     inspect.href = raceHash(raceIndex);
     const arrow = element("span", "feed-row__inspect-arrow", "→");
     arrow.setAttribute("aria-hidden", "true");
-    inspect.append(UI.modeDot(participants.modes[race.m]), element("span", null, "Inspect race"), arrow);
+    inspect.append(element("span", null, "Inspect race"), arrow);
     const link = element("a", "feed-row__external", "racetime.gg ↗");
     link.href = RACE_ROOT + race.r;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     links.append(inspect, link);
-    const comments = element("div", "feed-row__comments");
-    detail.append(entrants, links, comments);
-    fillChestCells(race, entrants);
-    fillRaceComments(race, comments);
+    detail.append(entrantsHead(), entrants, links);
+    fillEntrantComments(race, entrants);
     return detail;
   }
 
@@ -684,6 +703,8 @@ const Feed = (() => {
       }
       const open = detail.hidden;
       detail.hidden = !open;
+      // An open race's line keeps only its metadata: the entrants below show the results.
+      wrapper.classList.toggle("feed-row--open", open);
       toggle.setAttribute("aria-expanded", String(open));
       toggle.setAttribute("aria-label", open ? "Hide entrants" : "Show entrants");
     }

@@ -276,14 +276,19 @@ def _upcoming(
     spans: list[schedule_archive.SeasonSpan],
     modes: list[str],
 ) -> list[list]:
-    """The next scheduled slots as [time, mode name, published mode index, season].
+    """The latest started slot, then the next scheduled slots, as [time, mode name,
+    published mode index, season].
 
-    Anchored on the newest included race, never the clock, so a rebuild is identical.
+    Anchored on the newest included race, never the clock, so a rebuild is identical:
+    the last slot at or before it, then the UPCOMING_SLOTS slots after it. The page
+    tells started slots from those still to come by its own clock.
     """
     newest_started_at = max(row["started_at"] for row in staged)
     listed = {mode["id"]: mode for mode in schedule_modes}
+    latest = schedule_archive.latest_started_slot(schedule, newest_started_at)
+    later = schedule_archive.upcoming_slots(schedule, newest_started_at, UPCOMING_SLOTS)
     upcoming = []
-    for row in schedule_archive.upcoming_slots(schedule, newest_started_at, UPCOMING_SLOTS):
+    for row in ([latest] if latest is not None else []) + later:
         mode = listed.get(row["mode"])
         if mode is None:
             raise ParticipantDataError(
@@ -337,9 +342,10 @@ def build_participant_payload(
     season ratings (see `season_ratings`); `ledgers` hold the seasons already locked.
     Without a schedule no race has a season.
 
-    `season_names` holds the animals that name seasons from 11 on. The next
-    UPCOMING_SLOTS slots of the schedule after the newest included race are published
-    as `upcoming`, each mode named by the `schedule_modes` row it points to.
+    `season_names` holds the animals that name seasons from 11 on. The last slot of the
+    schedule at or before the newest included race, then the next UPCOMING_SLOTS slots
+    after it, are published as `upcoming`, each mode named by the `schedule_modes` row
+    it points to.
 
     `badge_overrides` are badges given by hand (see `badge_overrides`): each unlocks in
     its racer's last race on its date, and its note is published in `badge_notes`.
