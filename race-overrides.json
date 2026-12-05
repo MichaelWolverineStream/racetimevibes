@@ -1,4 +1,6 @@
 {
   "schema_version": 1,
-  "disqualifications": []
+  "disqualifications": [
+    { "racer": "xldAMBlQrb3aOP57", "season": 11 }
+  ]
 }
