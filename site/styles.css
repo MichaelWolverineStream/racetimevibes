@@ -1345,6 +1345,9 @@ summary:focus-visible {
     0 8px 22px color-mix(in srgb, var(--shadow-color) 20%, transparent);
   font-size: var(--text-sm);
   line-height: 1.35;
+  /* Keeps the line breaks of a text that has them, such as a badge's list of modes or presets;
+     every other text wraps as before. */
+  white-space: pre-line;
   pointer-events: none;
 }
 

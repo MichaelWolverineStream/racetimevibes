@@ -347,6 +347,11 @@ class Badge(NamedTuple):
     # A mode-finish counter: its progress only moves on a finish in this mode, so the
     # per-race loop skips it in every other mode.
     mode: str | None = None
+    # A counter badge whose progress counts distinct modes or presets names them: `items` is
+    # the set of published mode or preset indexes, `item_kind` is "mode" or "preset", so the
+    # page can list them.
+    items: Callable[[_Player], set[int]] | None = None
+    item_kind: str | None = None
 
 
 def medal(place: int, field: int) -> str | None:
@@ -526,6 +531,8 @@ BADGES = (
         f"Finish a race in {OMNIVORE_MODES} different modes.",
         OMNIVORE_MODES,
         progress=lambda s: len(s.modes_done),
+        items=lambda s: s.modes_done,
+        item_kind="mode",
     ),
     Badge(
         "apex_predator",
@@ -533,6 +540,8 @@ BADGES = (
         f"Win a race in {APEX_PREDATOR_MODES} different modes.",
         APEX_PREDATOR_MODES,
         progress=lambda s: len(s.modes_won),
+        items=lambda s: s.modes_won,
+        item_kind="mode",
     ),
     Badge(
         "connoisseur",
@@ -540,6 +549,8 @@ BADGES = (
         f"Finish {CONNOISSEUR_PRESETS} different seed presets.",
         CONNOISSEUR_PRESETS,
         progress=lambda s: len(s.presets_done),
+        items=lambda s: s.presets_done,
+        item_kind="preset",
     ),
     Badge(
         "rival",
@@ -1402,6 +1413,7 @@ def compute(
             {
                 "badges": dict(state.badges),
                 "badge_counts": {b.id: state.badge_counts[b.id] for b in BADGES if state.badge_counts[b.id]},
+                "badge_items": {b.id: sorted(b.items(state)) for b in BADGES if b.items is not None and b.items(state)},
                 "progress": _progress(state, targets),
                 "streaks": {
                     "daily": {"current": daily[index][1]},
@@ -1459,6 +1471,7 @@ def compute(
                 "description": badge.description,
                 "target": targets[badge.id],
                 "repeatable": badge.repeatable,
+                "item_kind": badge.item_kind,
                 "image": badge_image_paths(badge.id)[0],
                 "still": badge_image_paths(badge.id)[1],
             }
@@ -1499,6 +1512,7 @@ def _empty_player() -> JsonObject:
     return {
         "badges": {},
         "badge_counts": {},
+        "badge_items": {},
         "progress": {},
         "streaks": {
             "daily": dict(empty),

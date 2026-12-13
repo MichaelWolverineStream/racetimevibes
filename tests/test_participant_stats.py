@@ -1535,6 +1535,7 @@ class CommittedParticipantDataTests(unittest.TestCase):
             "mode_ratings",
             "badges",
             "badge_counts",
+            "badge_items",
             "progress",
             "streaks",
             "claim",
@@ -1569,7 +1570,7 @@ class CommittedParticipantDataTests(unittest.TestCase):
         for badge in self.participants["badges"]:
             self.assertEqual(
                 set(badge),
-                {"id", "label", "description", "target", "repeatable", "image", "still"},
+                {"id", "label", "description", "target", "repeatable", "item_kind", "image", "still"},
             )
             self.assertIsInstance(badge["repeatable"], bool)
         for season in self.participants["seasons"]:

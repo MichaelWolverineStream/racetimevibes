@@ -1664,6 +1664,21 @@ class BadgeTests(unittest.TestCase):
         records.append(record([dnf(0), done(1, 1, 3000.0)], day=19, preset=19))
         self.assertNotIn("connoisseur", self.badges(records, presets=presets))
 
+    def test_mode_and_preset_badges_publish_what_they_count(self):
+        presets = [{"m": 0, "n": "Preset 0"}, {"m": 1, "n": "Preset 1"}, {"m": 2, "n": "Preset 2"}]
+        records = [
+            duel(0, 1, mode=0, preset=0),
+            duel(1, 0, mode=1, preset=1, day=1),
+            record([dnf(0), done(1, 1, 3000.0)], mode=2, preset=2, day=2),
+        ]
+        result = run(records, mode_count=3, presets=presets)
+        kinds = {b["id"]: b["item_kind"] for b in result["badges"] if b["item_kind"] is not None}
+        self.assertEqual(kinds, {"omnivore": "mode", "apex_predator": "mode", "connoisseur": "preset"})
+        self.assertEqual(
+            result["players"][0]["badge_items"],
+            {"omnivore": [0, 1], "apex_predator": [0], "connoisseur": [0, 1]},
+        )
+
     def test_rival_needs_twenty_wins_over_one_opponent(self):
         self.assertNotIn("rival", self.badges([duel(0, 1)] * 19))
         self.assertEqual(self.badges([duel(0, 1)] * 20)["rival"], 19)

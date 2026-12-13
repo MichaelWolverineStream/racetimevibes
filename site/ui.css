@@ -740,6 +740,20 @@ tr:focus-within .follow-star--row,
   color: var(--muted);
 }
 
+.ui-badge-panel__header--list {
+  align-items: flex-start;
+}
+
+/* The opener's modes or presets: a preset list puts each mode on a line of its own. A long list
+   scrolls in place, so on a short screen the holders below keep their room. */
+.ui-badge-panel__count--items {
+  max-height: 40vh;
+  max-height: 40svh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-line;
+}
+
 .ui-badge-panel__holders {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
@@ -766,10 +780,11 @@ tr:focus-within .follow-star--row,
   box-shadow: inset 0 0 0 2px var(--me);
 }
 
-/* A fade at the bottom of the holder list while more is hidden: the cover gradient matches the
-   panel's --panel ground and scrolls with the content, the shadow stays put. */
+/* A fade at the bottom of the holder list, and of a long modes or presets list, while more is hidden:
+   the cover gradient matches the panel's --panel ground and scrolls with the content, the shadow stays put. */
 @media (max-width: 980px) {
-  .ui-badge-panel__holders {
+  .ui-badge-panel__holders,
+  .ui-badge-panel__count--items {
     background:
       linear-gradient(to top, var(--panel) 30%, transparent) center bottom / 100% 40px no-repeat local,
       radial-gradient(farthest-side at 50% 100%, var(--scroll-cue), transparent) center bottom / 100% 14px no-repeat scroll;

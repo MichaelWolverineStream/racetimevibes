@@ -793,7 +793,12 @@ const Feed = (() => {
       }
       entries.forEach(([userId, text]) => {
         const playerIndex = lookupPlayerIndex(userId);
-        if (playerIndex !== undefined) {
+        if (playerIndex === undefined) {
+          return;
+        }
+        // A racer disqualified from the race never speaks for it in the masthead.
+        const entry = participants.races[raceIndex].e.find((candidate) => candidate[0] === playerIndex);
+        if (!entry || entry[2] !== STATUS_DQ) {
           all.push({ text, playerIndex, raceIndex });
         }
       });
@@ -1059,7 +1064,7 @@ const Feed = (() => {
     if (upcoming) {
       const row = element("div", "feed-you__badge");
       row.append(
-        UI.badge(upcoming.definition, { progress: upcoming.progress, compact: true }),
+        UI.badge(upcoming.definition, { progress: upcoming.progress, compact: true, holder: me }),
         element("span", "feed-you__badge-text", `${upcoming.definition.label} · ${upcoming.progress} of ${upcoming.definition.target}`),
       );
       card.appendChild(row);

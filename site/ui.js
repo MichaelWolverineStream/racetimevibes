@@ -367,9 +367,39 @@ const UI = (() => {
     return `ui-badge--repeat-${floor}`;
   }
 
+  // The racer's list for a badge with an item_kind (their badge_items), or null: the badge counts
+  // distinct modes or presets, and this is what it has counted, held or not.
+  function badgeItems(definition, holder) {
+    if (holder === null || !definition.item_kind) {
+      return null;
+    }
+    return participants.players[holder].badge_items[definition.id] ?? null;
+  }
+
+  // The lines naming a badge's items: "5 modes: Entrance, Fun, Keys", or "12 presets" and then one
+  // line per mode, "Keys: AD Keysanity, Cabookey", in the published order. Grouping by mode tells
+  // apart a preset name that two modes share.
+  function badgeItemLines(definition, items) {
+    const count = (noun) => `${items.length} ${items.length === 1 ? noun : `${noun}s`}`;
+    if (definition.item_kind === "mode") {
+      return [`${count("mode")}: ${items.map((index) => modeLabel(participants.modes[index])).join(", ")}`];
+    }
+    const byMode = new Map();
+    items.forEach((index) => {
+      const preset = participants.presets[index];
+      if (!byMode.has(preset.m)) {
+        byMode.set(preset.m, []);
+      }
+      byMode.get(preset.m).push(preset.n);
+    });
+    const groups = [...byMode].map(([mode, names]) => `${modeLabel(participants.modes[mode])}: ${names.join(", ")}`);
+    return [count("preset"), ...groups];
+  }
+
   // `note` is the text a badge given by hand may carry (the racer's badge_notes); it follows the date.
   // A repeatable badge adds how many times it was earned, or "Repeatable" while it is locked.
-  function badgeTooltip(definition, earnedRaceIndex, progress, note, count) {
+  // `items` (see badgeItems) go on lines of their own below; the tooltip keeps line breaks.
+  function badgeTooltip(definition, earnedRaceIndex, progress, note, count, items) {
     const description = definition.description || "";
     const earned = earnedRaceIndex !== null && earnedRaceIndex !== undefined;
     let status = "";
@@ -389,7 +419,8 @@ const UI = (() => {
         repeats = "Repeatable";
       }
     }
-    return [description, status, repeats, note, badgeShare(definition.id)].filter(Boolean).join(" · ");
+    const summary = [description, status, repeats, note, badgeShare(definition.id)].filter(Boolean).join(" · ");
+    return items ? [summary, ...badgeItemLines(definition, items)].join("\n") : summary;
   }
 
   // A ×10 tile's glint: light runs across it and its diamond twinkles, once on arrival and again on
@@ -441,7 +472,8 @@ const UI = (() => {
 
   // `compact` draws an earned badge as a small tile with no label: its name leads the tooltip
   // and names the button instead. `count` is how many times the racer earned a repeatable badge
-  // (their badge_counts), and `holder` is the racer's player index, which the holders panel names.
+  // (their badge_counts), and `holder` is the racer's player index, which the holders panel names
+  // and whose modes or presets the tooltip lists.
   function badge(definition, { earnedRaceIndex = null, progress = null, note = null, compact = false, count = null, holder = null } = {}) {
     const earned = earnedRaceIndex !== null && earnedRaceIndex !== undefined;
     const repeats = earned && definition.repeatable ? (count ?? 1) : null;
@@ -461,7 +493,7 @@ const UI = (() => {
     }
     tile.appendChild(compact && earned ? compactArt(definition, root) : badgeArt(definition, earned));
     root.appendChild(tile);
-    let tooltipText = badgeTooltip(definition, earnedRaceIndex, progress, note, repeats);
+    let tooltipText = badgeTooltip(definition, earnedRaceIndex, progress, note, repeats, badgeItems(definition, holder));
     if (compact) {
       tooltipText = [definition.label, tooltipText].filter(Boolean).join(" · ");
     } else {
@@ -559,7 +591,8 @@ const UI = (() => {
   }
 
   // `holder` is the player index of the racer whose tile opened the panel: for a repeatable badge
-  // they hold, a line under the count says how many times they earned it.
+  // they hold, a line under the count says how many times they earned it, and for a badge with an
+  // item_kind, held or not, it names their modes or presets, so a touch screen reaches the tooltip's list.
   function badgePanel(definition, { holder = null } = {}) {
     const titleId = `ui-badge-panel-title-${definition.id}`;
     const { panel, close } = modalPanel({ labelledBy: titleId });
@@ -571,7 +604,8 @@ const UI = (() => {
         holders.push({ player, playerIndex, raceIndex: player.badges[definition.id] });
       }
     });
-    holders.sort((a, b) => a.raceIndex - b.raceIndex || a.playerIndex - b.playerIndex);
+    // Most times earned first, then earliest unlock; a badge that can't repeat is once for everyone.
+    holders.sort((a, b) => timesEarned(b.player) - timesEarned(a.player) || a.raceIndex - b.raceIndex || a.playerIndex - b.playerIndex);
 
     const tile = element("span", "ui-badge__tile");
     tile.appendChild(badgeArt(definition, true));
@@ -596,7 +630,13 @@ const UI = (() => {
     if (definition.repeatable && opener && opener.badges[definition.id] !== undefined) {
       text.append(element("p", "ui-badge-panel__count", `${opener.name} · ${timesText(timesEarned(opener))}`));
     }
-    const header = element("div", "ui-badge-panel__header");
+    const openerItems = badgeItems(definition, holder);
+    if (openerItems) {
+      const lines = badgeItemLines(definition, openerItems).join("\n");
+      text.append(element("p", "ui-badge-panel__count ui-badge-panel__count--items", `${opener.name} · ${lines}`));
+    }
+    // A list can run to many lines, so the art then sits at the top instead of beside its middle.
+    const header = element("div", openerItems ? "ui-badge-panel__header ui-badge-panel__header--list" : "ui-badge-panel__header");
     header.append(art, text);
 
     let body;

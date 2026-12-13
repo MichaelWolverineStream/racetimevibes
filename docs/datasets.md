@@ -18,9 +18,10 @@
 
 - **Races:** each carries its Eastern Time date `d`, its start time `u` in Unix seconds, its seed preset, its derived tags, its season (see [Season fields](#season-fields)) and `b`, the badges earned *again* in that race.
   - **`b`:** (`PARTICIPANT_SCHEMA_VERSION` 23) rows `[player, badge id, count]`, one per [repeatable badge](highlights.md#badges) a racer earned again in that race. `count` is the racer's total for that badge after the race, so it is always 2 or more. `b` is present only when it is not empty. A first unlock is not in `b`: it is `players[].badges[id]`, the race index. The Inspect race page's shelf reads both (see [Inspect race](dashboard.md#inspect-race)).
-- **Badge definitions:** each carries `repeatable`.
+- **Badge definitions:** each carries `repeatable`, and `item_kind` (`PARTICIPANT_SCHEMA_VERSION` 24): `"mode"` or `"preset"` for a badge that counts distinct modes or presets (Omnivore, Apex Predator, Connoisseur), else `null`.
 - **Racers:** each carries an overall rating (points, $\mu$, $\sigma$ and finishes) and one for each mode they have raced (points and finishes), badges, their current streaks and a claim to fame, plus:
   - `badge_counts`, `{badge id: times earned}`, for every [repeatable badge](highlights.md#badges) they hold;
+  - `badge_items`, `{badge id: [index, …]}` (`PARTICIPANT_SCHEMA_VERSION` 24), for every badge with an `item_kind`, held or not: the sorted indexes into `modes` or `presets` of what it has counted for them so far. A badge with nothing counted is left out;
   - `badge_notes`, `{badge id: note}`, when a [badge given by hand](highlights.md#badges-given-by-hand) has a note;
   - on their leaderboard row, `races`, `wins` (first places), `diamond`, `gold`, `silver`, `bronze`, `podiums` (the medal total), `dnf`, `dq` and `median_seconds`.
 - **`medal_tiers`:** the [medal](definitions.md#entrants) rule.

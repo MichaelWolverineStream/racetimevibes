@@ -1,4 +1,4 @@
-const PARTICIPANT_SCHEMA_VERSION = 23;
+const PARTICIPANT_SCHEMA_VERSION = 24;
 // Must match BIO_MAX_LENGTH in scripts/featured.py, in code points as Python counts them.
 const FEATURED_BIO_MAX_LENGTH = 160;
 // Medal names, best first. Must match MEDALS in scripts/highlights.py and the .medal-count--* and .rank-badge--* classes in styles.css.
@@ -107,16 +107,20 @@ function validateParticipants(data) {
   if (!validMedalTiers(data.medal_tiers)) {
     throw new Error("Racer data contains an invalid medal rule.");
   }
+  // A badge's item_kind names the list its badge_items index into.
+  const itemListLengths = { mode: data.modes.length, preset: data.presets.length };
   if (
     !Array.isArray(data.badges) ||
     !data.badges.every((badge) => (
       ["id", "label", "image", "still"].every((key) => typeof badge[key] === "string") &&
-      typeof badge.repeatable === "boolean"
+      typeof badge.repeatable === "boolean" &&
+      (badge.item_kind === null || Object.hasOwn(itemListLengths, badge.item_kind))
     ))
   ) {
     throw new Error("Racer data contains an invalid badge definition.");
   }
   const repeatableBadges = new Set(data.badges.filter((badge) => badge.repeatable).map((badge) => badge.id));
+  const itemKinds = new Map(data.badges.filter((badge) => badge.item_kind !== null).map((badge) => [badge.id, badge.item_kind]));
   if (
     !Array.isArray(data.seasons) ||
     !data.seasons.every((season, index) => (
@@ -209,6 +213,24 @@ function validateParticipants(data) {
       !Object.keys(player.badges).every((badgeId) => !repeatableBadges.has(badgeId) || Object.hasOwn(counts, badgeId))
     ) {
       throw new Error("Racer data contains an invalid badge count.");
+    }
+    // {badge id: mode or preset indexes}, for badges with an item_kind, held or not, when not empty.
+    const items = player.badge_items;
+    if (
+      items === null ||
+      typeof items !== "object" ||
+      Array.isArray(items) ||
+      !Object.entries(items).every(([badgeId, indexes]) => {
+        const length = itemListLengths[itemKinds.get(badgeId)];
+        return (
+          length !== undefined &&
+          Array.isArray(indexes) &&
+          indexes.length > 0 &&
+          indexes.every((index) => Number.isInteger(index) && index >= 0 && index < length)
+        );
+      })
+    ) {
+      throw new Error("Racer data contains an invalid badge item list.");
     }
   });
   data.races.forEach((race) => {

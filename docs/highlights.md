@@ -39,7 +39,7 @@ The Badge count in the *New since your last visit* header stands for several bad
 
 ## Badges
 
-Each badge records the index of the race that unlocked it. A repeatable badge also records how many times the racer earned it.
+Each badge records the index of the race that unlocked it. A repeatable badge also records how many times the racer earned it. Omnivore, Apex Predator and Connoisseur also record which modes or presets they have counted, held or not, for the badge's tooltip.
 
 | Badge | Rule | Repeats |
 |---|---|---|
