@@ -116,9 +116,49 @@
   color: var(--on-fill);
 }
 
-.player-me:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
+/* Face Off entry points on the racer page. The heading link is the card button's outlined twin
+   (share-card.css), so the filled button stays the page's main action. */
+.player-faceoff {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--accent);
+  font: 800 var(--text-xs)/1.2 var(--body);
+  letter-spacing: var(--label-tracking);
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.player-faceoff:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+
+/* Exactly one table text line tall with a mouse, so the head-to-head rows keep their height: it inherits the
+   cell's font and line height, and its ring is an inset shadow, which takes no room. Touch screens give it the
+   24px tap target below. */
+.faceoff-vs-link {
+  display: inline-block;
+  min-width: 34px;
+  padding: 0 8px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  font-weight: 800;
+  letter-spacing: var(--label-tracking);
+  text-align: center;
+  text-decoration: none;
+}
+
+.faceoff-vs-link:hover {
+  box-shadow: inset 0 0 0 1px var(--gold);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--gold) 14%, var(--panel));
 }
 
 /* You vs them: the viewer against the racer whose page this is, between the heading and the rating strip.
@@ -152,12 +192,6 @@
   text-decoration: underline;
 }
 
-.player-versus__title:focus-visible,
-.player-versus__last:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .player-versus__duel {
   display: flex;
   grid-area: duel;
@@ -180,7 +214,7 @@
   height: 12px;
   min-width: 0;
   transform-origin: left center;
-  animation: player-versus-grow 500ms ease-out;
+  animation: grow-x 500ms ease-out;
 }
 
 .player-versus__fill {
@@ -210,16 +244,6 @@
 
 .player-versus__last {
   color: var(--accent);
-}
-
-@keyframes player-versus-grow {
-  from {
-    transform: scaleX(0);
-  }
-
-  to {
-    transform: scaleX(1);
-  }
 }
 
 .player-quote {
@@ -290,17 +314,7 @@
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--shine-color) 90%, transparent),
     0 1px 2px color-mix(in srgb, var(--shadow-color) 6%, transparent);
-  animation: player-summary-shine 1200ms 600ms ease-out both;
-}
-
-/* With the highlight 2.5 times the card's width, 200% parks it off the left edge and -100% off the right. */
-@keyframes player-summary-shine {
-  from {
-    background-position: 200% 0, 0 0;
-  }
-  to {
-    background-position: -100% 0, 0 0;
-  }
+  animation: shine-layered 1200ms 600ms ease-out both;
 }
 
 .player-stat {
@@ -365,7 +379,7 @@
   margin: 0 24px 16px;
 }
 
-/* The rating strip, in the top-rated banner's look (top-rated.css). The toggle reaches 13px below the
+/* The rating strip, in the top-rated banner's look (banners.css). The toggle reaches 13px below the
    top rule and a tilted crown 13px above its tile, so tiles start 26px down: a crown in the column under
    the toggle stays whole. */
 .player-ratings {
@@ -428,7 +442,7 @@
   background:
     linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 75%, transparent) 50%, transparent 60%) no-repeat -100% 0 / 250% 100%,
     var(--tile-bg);
-  animation: player-summary-shine 1200ms 900ms ease-out both;
+  animation: shine-layered 1200ms 900ms ease-out both;
 }
 
 .player-rating--overall .player-rating__value {
@@ -455,20 +469,7 @@
 
 .player-rating:hover .player-rating__crown,
 .player-rating:focus-within .player-rating__crown {
-  animation: player-rating-wiggle 600ms ease-in-out;
-}
-
-@keyframes player-rating-wiggle {
-  0%,
-  100% {
-    transform: rotate(-20deg);
-  }
-  25% {
-    transform: rotate(-34deg);
-  }
-  75% {
-    transform: rotate(-8deg);
-  }
+  animation: crown-wiggle 600ms ease-in-out;
 }
 
 .rating-note {
@@ -664,15 +665,13 @@
   }
 }
 
-/* Touch: This is me meets the 24px target. */
+/* Touch: This is me and VS links meet the 24px target. */
 @media (pointer: coarse) {
   .player-me {
     min-height: 24px;
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .player-versus__bar {
-    animation: none;
+  .faceoff-vs-link {
+    line-height: 24px;
   }
 }

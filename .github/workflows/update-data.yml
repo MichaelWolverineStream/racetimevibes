@@ -100,9 +100,9 @@ jobs:
               new.pop("generated_at", None)
               site = site or old != new
 
-          # The mirror holds copies of the avatars participants.json names.
+          # The mirror holds copies of the avatars participants.json names and lists 256 px copies.
           site = site or bool(subprocess.run(
-              ["git", "status", "--porcelain", "--", "site/avatars"],
+              ["git", "status", "--porcelain", "--", "site/avatars", "site/data/avatars-256.json"],
               check=True, capture_output=True, text=True,
           ).stdout.strip())
 

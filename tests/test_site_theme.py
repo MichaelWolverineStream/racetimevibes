@@ -180,7 +180,7 @@ class SiteThemeTests(unittest.TestCase):
         prefix = self.search(r'^const STORAGE_PREFIX = "([^"]+)";', "store.js").group(1)
         for path, constant, suffix in (
             ("theme.js", "STORAGE_KEY", "theme"),
-            ("version-check.js", "RELOAD_FLAG", "reloaded-for"),
+            ("app.js", "RELOAD_FLAG", "reloaded-for"),
             ("visitor-counter.js", "VISIT_KEY", "visits"),
         ):
             with self.subTest(path=path):
@@ -207,9 +207,9 @@ class SiteThemeTests(unittest.TestCase):
             sorted(int(n) for n in re.findall(r"^\.ui-avatar__monogram--tint-(\d+)\s*\{", ui_css, re.MULTILINE)),
             list(range(1, tints + 1)),
         )
-        chart_height = int(self.search(r"^\s*height:\s*(\d+),", "records.js").group(1))
+        chart_height = int(self.search(r"^\s*height:\s*(\d+),", "pool-room.js").group(1))
         host_height = int(
-            self.search(r"^\.records-chart-host\s*\{[^}]*?min-height:\s*(\d+)px;", "records.css").group(1)
+            self.search(r"^\.records-chart-host\s*\{[^}]*?min-height:\s*(\d+)px;", "pool-room.css").group(1)
         )
         self.assertEqual(chart_height, host_height)
         nav_me_size = int(self.search(r"^const NAV_ME_AVATAR_SIZE = (\d+);", "leaderboard.js").group(1))

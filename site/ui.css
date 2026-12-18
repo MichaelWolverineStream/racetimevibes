@@ -596,7 +596,8 @@ tr:focus-within .follow-star--row,
   --zelda-border: #f4f4f4;
 }
 
-.ui-dialog-backdrop {
+.ui-dialog-backdrop,
+.ui-badge-panel-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--layer-backdrop);
@@ -641,13 +642,6 @@ tr:focus-within .follow-star--row,
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-.ui-badge-panel-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--layer-backdrop);
-  background: var(--scrim);
 }
 
 .ui-badge-panel {
@@ -809,10 +803,6 @@ tr:focus-within .follow-star--row,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ui-badge:not(.ui-badge-panel__art) .ui-badge__tile {
-    transition: none;
-  }
-
   .ui-badge-panel,
   .ui-dialog,
   .ui-badge--glint .ui-badge__tile,
@@ -822,9 +812,5 @@ tr:focus-within .follow-star--row,
   .ui-tag--preset_record,
   .ui-tag--legendary {
     animation: none;
-  }
-
-  .follow-star {
-    transition: none;
   }
 }

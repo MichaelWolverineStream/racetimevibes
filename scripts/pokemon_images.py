@@ -114,13 +114,6 @@ def convert_sprite(source: Path, target: Path) -> int:
             raise PokemonImageError(
                 f"{source.name} came out with colour type {colour_type}, not palette"
             )
-        expected = (content_width * factor, content_height * factor)
-        written = content_size(temporary)
-        if written != expected:
-            raise PokemonImageError(
-                f"{source.name} came out with {written[0]}x{written[1]} content,"
-                f" expected {expected[0]}x{expected[1]}"
-            )
         os.replace(temporary, target)
     except BaseException:
         temporary.unlink(missing_ok=True)

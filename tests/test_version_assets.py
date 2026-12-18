@@ -17,48 +17,22 @@ INDEX_TEMPLATE = """<!doctype html>
     <script src="theme.js"></script>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="ui.css">
-    <link rel="stylesheet" href="feed.css">
-    <link rel="stylesheet" href="top-rated.css">
-    <link rel="stylesheet" href="upcoming.css">
-    <link rel="stylesheet" href="pool-room.css">
-    <link rel="stylesheet" href="records.css">
-    <link rel="stylesheet" href="presets.css">
-    <link rel="stylesheet" href="racer-extras.css">
-    <link rel="stylesheet" href="share-card.css">
-    <link rel="stylesheet" href="faceoff.css">
-    <link rel="stylesheet" href="inspect.css">
-    <link rel="stylesheet" href="easter-eggs.css">
   </head>
   <body>
     <script src="app.js" defer></script>
-    <script src="racer-charts.js" defer></script>
-    <script src="store.js" defer></script>
-    <script src="ui.js" defer></script>
-    <script src="top-rated.js" defer></script>
-    <script src="upcoming.js" defer></script>
-    <script src="feed.js" defer></script>
-    <script src="pool-room.js" defer></script>
-    <script src="records.js" defer></script>
-    <script src="presets.js" defer></script>
-    <script src="racer-extras.js" defer></script>
-    <script src="share-card.js" defer></script>
-    <script src="faceoff.js" defer></script>
-    <script src="easter-eggs.js" defer></script>
-    <script src="inspect.js" defer></script>
     <script src="leaderboard.js" defer></script>
-    <script src="version-check.js" defer></script>
-    <script src="visitor-counter.js" defer></script>
   </body>
 </html>
 """
 
+TEMPLATE_ASSETS = version_assets.discover_assets(INDEX_TEMPLATE)
+
 
 def build_site(directory, **overrides):
     site = Path(directory)
-    (site / version_assets.INDEX_NAME).write_text(
-        overrides.get("index", INDEX_TEMPLATE), encoding="utf-8"
-    )
-    for asset in version_assets.VERSIONED_ASSETS:
+    index = overrides.get("index", INDEX_TEMPLATE)
+    (site / version_assets.INDEX_NAME).write_text(index, encoding="utf-8")
+    for asset in version_assets.discover_assets(index):
         (site / asset).write_text(overrides.get(asset, f"/* {asset} */\n"), encoding="utf-8")
     return site
 
@@ -72,7 +46,7 @@ class StampTests(unittest.TestCase):
 
         self.assertEqual(len(version), version_assets.VERSION_LENGTH)
         self.assertIn(f'<meta name="app-version" content="{version}">', html)
-        for asset in version_assets.VERSIONED_ASSETS:
+        for asset in TEMPLATE_ASSETS:
             with self.subTest(asset=asset):
                 self.assertIn(f'"{asset}?v={version}"', html)
 
@@ -129,11 +103,12 @@ class StampTests(unittest.TestCase):
             (site / "styles.css").write_text("body { color: red; }\n", encoding="utf-8")
             self.assertFalse(version_assets.is_current(site))
 
-    def test_missing_asset_reference_is_rejected(self):
-        index = INDEX_TEMPLATE.replace('<script src="leaderboard.js" defer></script>', "")
+    def test_no_asset_references_is_rejected(self):
+        index = '<!doctype html><html><head><meta name="app-version" content=""></head><body></body></html>'
         with tempfile.TemporaryDirectory() as directory:
-            site = build_site(directory, index=index)
-            with self.assertRaisesRegex(version_assets.VersionError, "leaderboard.js"):
+            site = Path(directory)
+            (site / version_assets.INDEX_NAME).write_text(index, encoding="utf-8")
+            with self.assertRaisesRegex(version_assets.VersionError, "no local CSS or JS"):
                 version_assets.stamp(site)
 
     def test_missing_meta_tag_is_rejected(self):
@@ -162,17 +137,20 @@ class CommittedSiteTests(unittest.TestCase):
             (SITE_DIR / version_assets.VERSION_NAME).read_text(encoding="utf-8")
         )["version"]
         html = (SITE_DIR / version_assets.INDEX_NAME).read_text(encoding="utf-8")
+        assets = version_assets.discover_assets(html)
         self.assertIn(f'<meta name="app-version" content="{version}">', html)
-        for asset in version_assets.VERSIONED_ASSETS:
+        for asset in assets:
             with self.subTest(asset=asset):
                 self.assertIn(f'"{asset}?v={version}"', html)
 
-    def test_every_stamped_reference_is_a_versioned_asset(self):
-        # A stamped file missing from VERSIONED_ASSETS keeps an old token, so browsers keep its stale copy.
+    def test_every_site_css_and_js_file_is_referenced_and_stamped(self):
         html = (SITE_DIR / version_assets.INDEX_NAME).read_text(encoding="utf-8")
+        assets = set(version_assets.discover_assets(html))
         # Local paths only: an external link such as a YouTube watch?v= URL is not an asset.
         stamped = set(re.findall(r'(?:href|src)="([^":?]+)\?v=', html))
-        self.assertEqual(stamped, set(version_assets.VERSIONED_ASSETS))
+        self.assertEqual(stamped, assets)
+        on_disk = {p.name for p in SITE_DIR.iterdir() if p.suffix in (".css", ".js")}
+        self.assertEqual(assets, on_disk)
 
 
 if __name__ == "__main__":

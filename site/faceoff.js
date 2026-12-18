@@ -51,17 +51,6 @@ const FaceOff = (() => {
   // swaps while the page is open, and a reload starts on the season again, like the top-rated toggle.
   let tapeAllTime = false;
 
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
   function button(className, text, label, onClick) {
     const control = element("button", className, text);
     control.type = "button";
@@ -88,10 +77,6 @@ const FaceOff = (() => {
       return ordinal(entry[1]);
     }
     return entry[2] === DQ_STATUS ? "DQ" : "DNF";
-  }
-
-  function plural(count, word) {
-    return `${integerFormatter.format(count)} ${word}${count === 1 ? "" : "s"}`;
   }
 
   // An avatar sized by --faceoff-avatar instead of UI.avatar's fixed pixels, monogram letter included.
@@ -420,8 +405,8 @@ const FaceOff = (() => {
       const chip = element("button", "faceoff-chip");
       chip.type = "button";
       chip.append(UI.avatar(record.opponent, CHIP_AVATAR_SIZE), element("span", null, player(record.opponent).name));
-      chip.setAttribute("aria-label", `Face off with ${player(record.opponent).name}, ${plural(record.meetings, "race")} together`);
-      bindTooltip(chip, `${plural(record.meetings, "race")} together`);
+      chip.setAttribute("aria-label", `Face off with ${player(record.opponent).name}, ${pluralize(record.meetings, "race")} together`);
+      bindTooltip(chip, `${pluralize(record.meetings, "race")} together`);
       chip.addEventListener("click", () => {
         focusCorner = side;
         pick(side, record.opponent);
@@ -528,9 +513,9 @@ const FaceOff = (() => {
       return row;
     }
     const detail = element("span", "faceoff-record__detail");
-    const bits = [plural(record.meetings, "race") + " together"];
+    const bits = [pluralize(record.meetings, "race") + " together"];
     if (record.draws) {
-      bits.unshift(plural(record.draws, "draw"));
+      bits.unshift(pluralize(record.draws, "draw"));
     }
     detail.append(`${bits.join(" · ")} · last met `);
     const last = participants.races[facts.shared.at(-1)];
@@ -557,8 +542,8 @@ const FaceOff = (() => {
   function tapeValue(key, playerIndex, row, facts, side, season) {
     if (key === "meetings") {
       const record = season === null ? facts.allTime : facts.thisSeason;
-      const draws = record.draws ? ` · ${plural(record.draws, "draw")}` : "";
-      return { value: side === "a" ? record.wins : record.losses, tip: `wins in ${plural(record.meetings, "race")} together${draws}` };
+      const draws = record.draws ? ` · ${pluralize(record.draws, "draw")}` : "";
+      return { value: side === "a" ? record.wins : record.losses, tip: `wins in ${pluralize(record.meetings, "race")} together${draws}` };
     }
     // A racer with no race this season says so once, in the top row, and shows dashes under it.
     if (!row) {
@@ -631,32 +616,16 @@ const FaceOff = (() => {
     return node;
   }
 
-  // The current season, then all time, built like the top-rated banner's period toggle (top-rated.js).
+  // The current season, then all time.
   function periodToggle(season, onSelect) {
     const toggle = element("div", "mode-toggle faceoff-tape__period");
     toggle.setAttribute("role", "group");
     toggle.setAttribute("aria-label", "Comparison period");
-    const choices = [
-      { label: seasonLabel(season), allTime: false, full: seasonFullLabel(season) },
-      { label: "All time", allTime: true, full: null },
-    ];
-    const buttons = choices.map((choice) => {
-      const control = element("button", "mode-toggle__button", choice.label);
-      control.type = "button";
-      if (choice.full && choice.full !== choice.label) {
-        bindTooltip(control, choice.full);
+    UI.renderToggleGroup(toggle, UI.seasonPeriodChoices(season), tapeAllTime, (allTime) => {
+      if (allTime !== tapeAllTime) {
+        onSelect(allTime);
       }
-      control.setAttribute("aria-pressed", String(choice.allTime === tapeAllTime));
-      control.addEventListener("click", () => {
-        if (choice.allTime === tapeAllTime) {
-          return;
-        }
-        buttons.forEach((other, index) => other.setAttribute("aria-pressed", String(choices[index].allTime === choice.allTime)));
-        onSelect(choice.allTime);
-      });
-      return control;
     });
-    toggle.append(...buttons);
     return toggle;
   }
 

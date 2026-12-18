@@ -2,7 +2,7 @@
 
 - **Purpose:** what `build_stats.py` publishes in `site/data/`, the schedule and participation metrics behind the Ladder data panels, how season ratings are locked into ledgers, and how chest counts are parsed from comments.
 - **Read before:** changing a field of `race-stats.json`, `participants.json` or `comments.json`, the season lock, or the chest-count parser. A new field must fit [Privacy](../README.md#privacy), and a schema change bumps the version in Python and in JS together.
-- **Code:** `scripts/build_stats.py`, `scripts/participant_stats.py`, `scripts/comment_stats.py`, `scripts/season_ratings.py`, `scripts/season_names.py`, `scripts/badge_overrides.py`, `scripts/race_overrides.py`. The rating itself is in the [README](../README.md#ladder-rating), and tags, badges and records are in [highlights.md](highlights.md).
+- **Code:** `scripts/build_stats.py`, `scripts/participant_stats.py`, `scripts/comment_stats.py`, `scripts/season_ratings.py`, `scripts/overrides.py`. The rating itself is in the [README](../README.md#ladder-rating), and tags, badges and records are in [highlights.md](highlights.md).
 
 ## The three files
 
@@ -14,27 +14,25 @@
 | `site/data/participants.json` | The per-racer dataset: races, racers, ratings, highlights and the season fields, listed below. |
 | `site/data/comments.json` | The racers' post-race comments, each with the chest count parsed from it (see [Chest counts](#chest-counts-cr-and-cph)). The page fetches it after its first render, so it never delays the board. |
 
-`participants.json` holds:
+`participants.json` (`PARTICIPANT_SCHEMA_VERSION` 25) holds:
 
-- **Races:** each carries its Eastern Time date `d`, its start time `u` in Unix seconds, its seed preset, its derived tags, its season (see [Season fields](#season-fields)) and `b`, the badges earned *again* in that race.
-  - **`b`:** (`PARTICIPANT_SCHEMA_VERSION` 23) rows `[player, badge id, count]`, one per [repeatable badge](highlights.md#badges) a racer earned again in that race. `count` is the racer's total for that badge after the race, so it is always 2 or more. `b` is present only when it is not empty. A first unlock is not in `b`: it is `players[].badges[id]`, the race index. The Inspect race page's shelf reads both (see [Inspect race](dashboard.md#inspect-race)).
-- **Badge definitions:** each carries `repeatable`, and `item_kind` (`PARTICIPANT_SCHEMA_VERSION` 24): `"mode"` or `"preset"` for a badge that counts distinct modes or presets (Omnivore, Apex Predator, Connoisseur), else `null`.
-- **Racers:** each carries an overall rating (points, $\mu$, $\sigma$ and finishes) and one for each mode they have raced (points and finishes), badges, their current streaks and a claim to fame, plus:
-  - `badge_counts`, `{badge id: times earned}`, for every [repeatable badge](highlights.md#badges) they hold;
-  - `badge_items`, `{badge id: [index, …]}` (`PARTICIPANT_SCHEMA_VERSION` 24), for every badge with an `item_kind`, held or not: the sorted indexes into `modes` or `presets` of what it has counted for them so far. A badge with nothing counted is left out;
-  - `badge_notes`, `{badge id: note}`, when a [badge given by hand](highlights.md#badges-given-by-hand) has a note;
-  - on their leaderboard row, `races`, `wins` (first places), `diamond`, `gold`, `silver`, `bronze`, `podiums` (the medal total), `dnf`, `dq` and `median_seconds`.
+- **Races:** each carries its race slug `r` (without the `"alttpr-ladder/"` prefix), Eastern Time date `d`, start time `u` in Unix seconds, entrant count `n`, preset index `p`, entries `e`, and optional fields omitted when empty: season `s`, derived tags `t` (where `["badge", player, badge_index]` uses the integer index into `badges[]`), and `b`, the badges earned *again* in that race.
+  - **`b`:** rows `[player, badge_index, count]`, one per [repeatable badge](highlights.md#badges) a racer earned again in that race. `count` is the racer's total for that badge after the race, so it is always 2 or more. `b` is present only when it is not empty. A first unlock is recorded by the `badge` tag in `t` (and for `first_blood`, by the `first_win` tag); `leaderboard.js` reconstructs per-player `badges` and `badge_counts` in memory on load. The Inspect race page's shelf reads both (see [Inspect race](dashboard.md#inspect-race)).
+- **Badge definitions:** each carries `id`, `label`, `description`, `target`, `repeatable`, `item_kind` (`"mode"` or `"preset"` for Omnivore, Apex Predator and Connoisseur, else `null`), `image`, and `still` (present only for animated badges; static badges reuse `image`).
+- **Racers:** each carries `id`, `name`, overall rating (`rating`, `mu`, `sigma`, `finishes`), and optional fields omitted when empty: avatar file name `a`, `progress` (`{badge_index: value}`, omitting `0`s), `badge_items` (`{badge_index: [index, …]}`), `badge_notes` (`{badge_index: note}` for hand-granted notes), `streaks` (flat array of current streak rows) and `claim` (`[kind, value, count]`, with an integer badge index when `kind` is `"badge"`). Per-player `badges`, `badge_counts`, `mode_ratings` and the top-level all-time leaderboard rows (`races`, `wins`, medals, `podiums`, `dnf`, `dq`, `median_seconds`) are derived in the browser from `races[]` in `leaderboard.js` (`buildIndexes`).
 - **`medal_tiers`:** the [medal](definitions.md#entrants) rule.
 - **`avatar_changes`:** the racers whose avatar changed (see [Avatar changes](avatars.md#avatar-changes)).
 - **`featured`:** the coming [featured racers](highlights.md#featured-racer), one per Eastern date from the newest race's date through 15 days after it that has a pick, each as `[date, player, race, tag, bio]`.
   - `races[race].t[tag]` is their best highlight.
   - `bio` is their current racetime.gg bio or `null`, with whitespace runs collapsed to single spaces and cut to 160 characters with "…", at its last word break if that keeps at least half of it.
 
-`race-stats.json`, `participants.json` and `comments.json` each carry a `schema_version`, and the page refuses data whose version it does not expect: it shows "could not be loaded" for the first two, and leaves out the comments and chest counts for `comments.json`. `site/avatars/` holds the mirrored avatar images (see [Avatar mirror](avatars.md#avatar-mirror)). What each of these may contain is fixed by [Privacy](../README.md#privacy).
+`comments.json` (`COMMENTS_SCHEMA_VERSION` 3) stores a top-level sorted `users` list and maps each stripped race slug to `{user_index: "text"}` (when no chest count was parsed) or `{user_index: ["text", cr]}` (when a chest count was parsed). `ui.js` expands it on first load.
+
+`race-stats.json` (`SCHEMA_VERSION` 16), `participants.json` and `comments.json` each carry a `schema_version`, and the page refuses data whose version it does not expect: it shows "could not be loaded" for the first two, and leaves out the comments and chest counts for `comments.json`. `site/avatars/` holds the mirrored avatar images, with `site/data/avatars-256.json` listing the file names that carry a distinct `-256` copy (see [Avatar mirror](avatars.md#avatar-mirror)). What each of these may contain is fixed by [Privacy](../README.md#privacy).
 
 ### Season fields
 
-The season names come from `scripts/season_names.py`, which holds the retro names, and from `season-names.json` at the repository root: a hand-maintained input, `{schema_version: 1, seasons: {"11": {"animal": "Panda"}}}`. The others are `badge-overrides.json` (see [Badges given by hand](highlights.md#badges-given-by-hand)) and `race-overrides.json` (see [Disqualifications by hand](#disqualifications-by-hand)). `season_names.load` raises `SeasonNamesError`, failing the build, unless:
+The season names come from `scripts/overrides.py`, which holds the retro names and reads `season-names.json` at the repository root: a hand-maintained input, `{schema_version: 1, seasons: {"11": {"animal": "Panda"}}}`. The others are `badge-overrides.json` (see [Badges given by hand](highlights.md#badges-given-by-hand)) and `race-overrides.json` (see [Disqualifications by hand](#disqualifications-by-hand)), all loaded by `scripts/overrides.py`. `overrides.load_season_names` raises `SeasonNamesError`, failing the build, unless:
 
 - The file has exactly the keys `schema_version` (1) and `seasons`.
 - Every key is a plain whole number from 11 on, and every entry has exactly the key `animal`.
@@ -51,7 +49,7 @@ The season fields of `participants.json`:
 - **Entries:** `races[].e[k]` is `[player, place, status, seconds, overall_after, mode_after, season_after, season_mode_after]`. `[6]` and `[7]` are integers when the race has `s`, and both `null` otherwise.
 - **No per-player season fields.** A racer's standing in a season is derived from their entries: their last `[6]` among the season's races for the overall rating, and their last `[7]` among the season's races in a mode for that mode's rating. Their season finishes are their finisher entries in those races, and they are provisional below 5.
 - **`diagnostics.seasons`:** `stray_slots`, `races_without_season`, `left_out_of_locked_seasons` and `mismatched_locked_races`. `races_without_season` counts only races before season 1's span: a race in a [season break](definitions.md#seasons) is excluded, not seasonless.
-- `rating`, each player's rating, $\mu$, $\sigma$ and finishes, their mode ratings (points and finishes), and `leaderboards` are all-time.
+- `rating` and each player's published `rating`, `mu`, `sigma` and `finishes` are all-time. Mode and season standings are derived in the browser from `races[].e`.
 
 ## Schedule and participation metrics
 
@@ -78,7 +76,7 @@ The season fields of `participants.json`:
   - `previous_racer_count` is the racers of the season before, and `returning_count` how many of them raced this season. Both are null for a season with no racers before it, the first.
   - `newcomer_count` is the season's newcomers, `newcomer_matured_count` how many have matured, and `newcomer_retained_count` how many of those raced again (see **Newcomer** under [Seasons](definitions.md#seasons)).
   - `REAL_FIELD_MIN` (4), `SEASON_WEEK_DAYS` (7) and `NEWCOMER_WINDOW_DAYS` (28) are set in `build_stats.py`, and all three are mirrored in `site/app.js`.
-- **Weekday-hour cells** hold, for each of the 168 weekday and Eastern Time hour combinations, in the overall data and in each period: the counted slots that are scheduled races (`scheduled_count`), how many started (`started_count`) and `average_racers`, the entries of those races divided by `scheduled_count`, or null when nothing was scheduled.
+- **Weekday-hour cells** (`weekday_hourly`) hold, for each of the 168 weekday and Eastern Time hour combinations in row-major order (`weekday * 24 + hour`), in the overall data and in each period, a 4-tuple `[scheduled_count, started_count, average_racers, band_code]`: the counted slots that are scheduled races, how many started, `average_racers` (rounded to 4 decimals, or `null` when nothing was scheduled), and the band code (`0` = unbanded, `1` = `quiet`, `2` = `normal`, `3` = `prime`). `site/app.js` expands the tuples on load.
 - **Bands** colour the weekday-hour cells, computed separately for all data and for each quarter:
   - Only cells with at least 5 scheduled races (`BAND_MIN_SCHEDULED`, mirrored in `site/app.js` and the heatmap legend in `site/index.html`) are banded and count toward the quartiles.
   - `q1` and `q3` are the quartiles of those cells' `average_racers`.
@@ -122,7 +120,7 @@ Only the data bot passes `--lock-seasons` (see [Scheduled data refresh](operatio
 
 ## Disqualifications by hand
 
-Once racetime.gg records a race, its category moderators can no longer disqualify an entrant. `race-overrides.json` at the repository root does it for a banned racer, for a whole season. It is hand-maintained, like `badge-overrides.json`, and `scripts/race_overrides.py` reads it. It ships with an empty list. The reason goes in the commit message.
+Once racetime.gg records a race, its category moderators can no longer disqualify an entrant. `race-overrides.json` at the repository root does it for a banned racer, for a whole season. It is hand-maintained, like `badge-overrides.json`, and `scripts/overrides.py` reads it. It ships with an empty list. The reason goes in the commit message.
 
 ```json
 {
@@ -136,10 +134,10 @@ Once racetime.gg records a race, its category moderators can no longer disqualif
 - **Racer:** the racetime.gg user ID, the one in the racer page's address, `#/player/<user id>`.
 - **Effect:** in every archived race of the season (its ledger's season for a locked race, otherwise by the [season rule](definitions.md#seasons)), the racer is treated as racetime.gg's own DQ treats them: status `dq` ("Disqualified by a category moderator."), no place, their finish time kept, and listed after every other entrant. A DNF becomes a DQ too. Every remaining finisher's place becomes one more than the number of remaining finishers placed ahead of them, so the finishers behind move up and shared places stay shared.
 - **Everything follows:** only the build's in-memory copy changes, and `archive/` is never touched. Every published dataset reads the changed races, so ratings (all time, mode and season), places, wins, medals, tags, badges, records, claims, facts and chest counts (only `done` entrants get a CR) all follow. Nothing new is published and no schema version changes: the page shows a plain DQ.
-- **Analyses read the archive:** `ladder_rating.py --backtest`, `rating_lab.py`, `mode_overlap.py`, the schedule planner and the schedule lab keep the races as racetime.gg recorded them.
+- **Analyses read the archive:** `ladder_rating.py --backtest` and `schedule_planner.py` keep the races as racetime.gg recorded them.
 - **Featured racer:** a racer named here is never drawn (see [Featured racer](highlights.md#featured-racer)). Entries stay for good, because the build needs them to keep places right.
 
-`race_overrides.load` and `race_overrides.apply` raise `RaceOverridesError`, failing the build, the bot's too, unless:
+`overrides.load_race_overrides` and `overrides.apply_race_overrides` raise `RaceOverridesError`, failing the build, the bot's too, unless:
 
 - The file has exactly the keys `schema_version` (1) and `disqualifications`, a list.
 - Every entry has exactly the keys `racer` and `season`.

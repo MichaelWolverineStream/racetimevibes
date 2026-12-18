@@ -1,36 +1,55 @@
-/* Top-rated banner */
+/* Top-rated banner and Upcoming races strip */
 
-.top-rated {
+.top-rated,
+.upcoming {
   position: relative;
   margin-top: 24px;
-  padding: 14px 14px 8px;
   border: 1px solid var(--line);
-  border-top: 3px solid var(--gold);
   border-radius: var(--radius);
   background: var(--panel);
   box-shadow: var(--shadow);
+}
+
+.top-rated {
+  padding: 14px 14px 8px;
+  border-top: 3px solid var(--gold);
   animation: arrive 500ms 140ms ease-out both;
 }
 
-/* A gold tab riding the top border, so the tiles get the whole row. */
-.top-rated__title {
+.upcoming {
+  padding: 16px 14px 10px;
+  border-top: 3px solid var(--accent);
+  animation: arrive 500ms 200ms ease-out both;
+}
+
+/* Riding tabs on the top border, so the tiles and slots get the whole row. */
+.top-rated__title,
+.upcoming__title {
   position: absolute;
   top: -12px;
   left: 14px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
   margin: 0;
   padding: 3px 10px 2px;
   border-radius: var(--radius);
-  background: var(--gold);
-  color: var(--on-medal);
   font-family: var(--display);
   font-size: var(--text-sm);
   line-height: 1.2;
   letter-spacing: var(--label-tracking);
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+.top-rated__title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--gold);
+  color: var(--on-medal);
+}
+
+.upcoming__title {
+  background: var(--accent);
+  color: var(--on-fill);
 }
 
 /* The period toggle rides the top border opposite the title tab, about as tall as the tab,
@@ -81,7 +100,7 @@
   background:
     linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 75%, transparent) 50%, transparent 60%) no-repeat -100% 0 / 250% 100%,
     var(--tile-bg);
-  animation: top-rated-shine 1200ms 700ms ease-out both;
+  animation: shine-layered 1200ms 700ms ease-out both;
 }
 
 .top-rated__tile--overall .top-rated__rating {
@@ -131,7 +150,7 @@
 
 .top-rated__tile:hover .top-rated__crown,
 .top-rated__tile:focus-within .top-rated__crown {
-  animation: top-rated-wiggle 600ms ease-in-out;
+  animation: crown-wiggle 600ms ease-in-out;
 }
 
 .top-rated__crown--title {
@@ -221,27 +240,104 @@
   box-shadow: 0 0 0 2px var(--me);
 }
 
-/* With the highlight 2.5 times the tile's width, 200% parks it off the left edge and -100% off the right. */
-@keyframes top-rated-shine {
-  from {
-    background-position: 200% 0, 0 0;
-  }
-  to {
-    background-position: -100% 0, 0 0;
-  }
+/* Upcoming races */
+
+/* Rides the top border opposite the title tab, as the period toggle does on the top-rated banner. */
+.upcoming__schedule {
+  position: absolute;
+  top: -12px;
+  right: 14px;
+  padding: 3px 10px 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: var(--label-tracking);
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
-@keyframes top-rated-wiggle {
-  0%,
-  100% {
-    transform: rotate(-20deg);
-  }
-  25% {
-    transform: rotate(-34deg);
-  }
-  75% {
-    transform: rotate(-8deg);
-  }
+.upcoming__schedule:hover {
+  background: var(--grid);
+  color: var(--accent-strong);
+}
+
+/* One row, as many slots as fit: a slot that would wrap lands in a row of no height, and the list clips it, so the
+   farthest slots drop off first. The zone sits in the title, which leaves each slot narrow enough for 150px. */
+.upcoming__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-rows: auto;
+  grid-auto-rows: 0;
+  gap: 0 8px;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The countdown sits beside the start time, and wraps under it when a narrow slot has no room. */
+.upcoming__slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.upcoming__when {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: var(--text-md);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.upcoming__in {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Starts within the hour. */
+.upcoming__in--soon {
+  color: var(--accent);
+  font-weight: 800;
+}
+
+.upcoming__mode {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.upcoming__mode-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The latest slot that has started leads the row, outlined instead of filled and muted, so it reads as past. */
+.upcoming__slot--started {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--grid);
+}
+
+.upcoming__slot--started .upcoming__when,
+.upcoming__slot--started .upcoming__mode-name {
+  color: var(--muted);
 }
 
 /* Responsive */
@@ -261,12 +357,51 @@
   .top-rated__period .mode-toggle__button {
     min-height: 32px;
   }
+
+  /* The title may outgrow a phone, so it sits inside the frame and wraps. */
+  .upcoming {
+    padding: 10px 10px 8px;
+  }
+
+  .upcoming__title {
+    position: static;
+    display: inline-block;
+    margin-bottom: 8px;
+    white-space: normal;
+  }
+
+  /* The tab leaves the border and sits in flow under the title, tall enough to tap. */
+  .upcoming__schedule {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    margin: 0 0 8px 8px;
+  }
+
+  /* Two columns, unclipped: the started slot and the next five fill three rows. */
+  .upcoming__list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: auto;
+    row-gap: 8px;
+    overflow: visible;
+  }
+
+  .upcoming__slot:nth-child(n + 7) {
+    display: none;
+  }
 }
 
-/* A touch screen wider than a phone keeps the toggle on the border, at least 24px tall: it still
-   clears the tiles, which start 18px into the banner. */
+/* A touch screen wider than a phone keeps the controls on the border, at least 24px tall: they still
+   clear the tiles and list below. */
 @media (pointer: coarse) and (min-width: 621px) {
   .top-rated__period .mode-toggle__button {
+    min-height: 24px;
+  }
+
+  .upcoming__schedule {
+    display: inline-flex;
+    align-items: center;
     min-height: 24px;
   }
 }

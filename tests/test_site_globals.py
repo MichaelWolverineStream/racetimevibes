@@ -18,7 +18,8 @@ TOP_LEVEL_DECLARATION = re.compile(
 class SiteGlobalsTests(unittest.TestCase):
     def test_scripts_do_not_redeclare_each_others_globals(self):
         owners = defaultdict(list)
-        for asset in version_assets.VERSIONED_ASSETS:
+        html = (SITE_DIR / version_assets.INDEX_NAME).read_text(encoding="utf-8")
+        for asset in version_assets.discover_assets(html):
             if not asset.endswith(".js"):
                 continue
             source = (SITE_DIR / asset).read_text(encoding="utf-8")

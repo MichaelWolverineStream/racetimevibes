@@ -154,53 +154,5 @@ class CsvTests(unittest.TestCase):
         self.assertEqual(lines[1 + 168 + 24 + 9], ["beta", "Tue", "9", "normal", "1", "0", "0.000", "true", "true"])
 
 
-class PageTests(unittest.TestCase):
-    def setUp(self):
-        slots = history() + [slot("a<b", 0, 9, True), slot("a<b", 1, 9, True)]
-        self.page = sp.render_rates_html(result_for(rows_for(slots), slots))
-
-    def test_follows_the_page_contract(self):
-        self.assertTrue(self.page.startswith("<title>"))
-        self.assertNotIn("<script", self.page)
-        self.assertNotIn("http", self.page)
-        self.assertNotIn("<html", self.page)
-
-    def test_escapes_category_names(self):
-        self.assertIn("a&lt;b", self.page)
-        self.assertNotIn("a<b", self.page)
-
-    def test_one_grid_per_category_ordered_by_fired_share(self):
-        self.assertEqual(self.page.count('<table class="rates">'), 3)
-        # a<b fired 2 of 2, alpha about a third, beta none.
-        order = [self.page.index(f"<h2>{name}</h2>") for name in ("a&lt;b", "alpha", "beta")]
-        self.assertEqual(order, sorted(order))
-
-    def test_cells_and_legend(self):
-        self.assertIn('title="2 fired of 5 scheduled"', self.page)
-        self.assertIn("Legend", self.page)
-        self.assertIn("below 20%", self.page)
-        self.assertIn("&times;", self.page)
-        self.assertIn("2025-01-01", self.page)
-        self.assertIn("throwback", self.page)
-        self.assertNotIn("blocked", self.page)
-
-    def test_closed_cells_are_marked(self):
-        # Beta's one slot is in a closed band; a<b never tried prime or quiet, so those are closed.
-        self.assertIn('<td class="r-low r-closed" title="0 fired of 1 scheduled">0<span', self.page)
-        self.assertIn('<td class="r-closed"></td>', self.page)
-        # An open band's cell carries no mark.
-        self.assertIn('<td title="1 fired of 1 scheduled">100</td>', self.page)
-
-    def test_band_rates_are_listed_per_category(self):
-        self.assertEqual(self.page.count("<th>Band</th>"), 3)
-        for band in ("prime", "normal", "quiet"):
-            self.assertEqual(self.page.count(f"<td>{band}</td>"), 3)
-        # Alpha: 4 of 11 normal slots fired, and beta's bands are closed.
-        self.assertIn("<td>normal</td><td", self.page)
-        self.assertIn('<td class="num">4</td><td class="num">11</td><td class="num">36%</td>', self.page)
-        self.assertIn('<span class="badge">closed</span>', self.page)
-        self.assertIn("n/a", self.page)
-
-
 if __name__ == "__main__":
     unittest.main()

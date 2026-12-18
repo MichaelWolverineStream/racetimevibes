@@ -280,8 +280,8 @@ def rules_inputs(composition=None):
     )
 
 
-def planned_with(rules, set_name="light", composition=None):
-    return sp.plan_proposal(race_set(set_name), rules=rules, **rules_inputs(composition))
+def planned(set_name="light", composition=None):
+    return sp.plan_proposal(race_set(set_name), **rules_inputs(composition))
 
 
 def flat_model(names, blocks=None, *, holidays=True):

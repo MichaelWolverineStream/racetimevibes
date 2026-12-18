@@ -21,22 +21,10 @@ const RacerExtras = (() => {
   let quoteToken = 0;
   let followListening = false;
   let meListening = false;
-  let ratingObserver = null;
   // The rating strip's period: the current season (false) or all time (true). It holds from racer to racer
   // while the page is open, and a reload starts on the season again, like Face Off's tale of the tape.
   let ratingsAllTime = false;
   let periodBuilt = false;
-
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
 
   function entryOf(race, playerIndex) {
     return race.e.findIndex((entry) => entry[0] === playerIndex);
@@ -320,33 +308,16 @@ const RacerExtras = (() => {
     return item;
   }
 
-  // The current season, then all time, built like the top-rated banner's period toggle (top-rated.js).
-  // Built once: a click redraws only the tiles, so the pressed button keeps focus.
+  // The current season, then all time, built once so clicking keeps focus on the pressed button.
   function periodButtons(season) {
     const toggle = document.querySelector("#player-ratings-period");
-    const choices = [
-      [seasonLabel(season), false],
-      ["All time", true],
-    ];
-    toggle.replaceChildren(
-      ...choices.map(([label, allTime]) => {
-        const button = element("button", "mode-toggle__button", label);
-        button.type = "button";
-        const fullLabel = allTime ? label : seasonFullLabel(season);
-        if (fullLabel !== label) {
-          bindTooltip(button, fullLabel);
-        }
-        button.dataset.allTime = String(allTime);
-        button.addEventListener("click", () => {
-          if (allTime === ratingsAllTime) {
-            return;
-          }
-          ratingsAllTime = allTime;
-          renderRatings(renderedPlayer);
-        });
-        return button;
-      }),
-    );
+    UI.renderToggleGroup(toggle, UI.seasonPeriodChoices(season), ratingsAllTime, (allTime) => {
+      if (allTime === ratingsAllTime) {
+        return;
+      }
+      ratingsAllTime = allTime;
+      renderRatings(renderedPlayer);
+    });
     toggle.hidden = false;
   }
 
@@ -362,9 +333,6 @@ const RacerExtras = (() => {
     const player = participants.players[playerIndex];
     const categories = ratingCategories().filter((modeId) => modeId === ALL_MODES || ratingFor(player, modeId, season) !== null);
     document.querySelector("#player-ratings-list").replaceChildren(...categories.map((modeId) => ratingTile(playerIndex, modeId, season)));
-    document.querySelectorAll("#player-ratings-period [data-all-time]").forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.allTime === String(ratingsAllTime)));
-    });
   }
 
   function niceStep(range) {
@@ -439,9 +407,6 @@ const RacerExtras = (() => {
     const height = RATING_HEIGHT;
     const margin = RATING_MARGIN;
     const id = RATING_CHART_ID;
-    const plotWidth = width - margin.left - margin.right;
-    const plotHeight = height - margin.top - margin.bottom;
-    const plotBottom = margin.top + plotHeight;
     const base = participants.rating.base;
     const values = days.map((day) => day.rating).concat(base);
     const step = niceStep(Math.max(...values) - Math.min(...values));
@@ -454,34 +419,25 @@ const RacerExtras = (() => {
     const pad = Math.max(1, (latest - first.day) * 0.03);
     const start = first.day - pad;
     const end = latest + pad;
-    const x = (day) => margin.left + ((day - start) / (end - start)) * plotWidth;
-    const y = (value) => plotBottom - ((value - low) / (high - low)) * plotHeight;
-
-    const svg = svgElement("svg", {
-      class: "chart-svg step-chart",
-      width,
-      height,
-      viewBox: `0 0 ${width} ${height}`,
-      role: "img",
-      "aria-labelledby": `${id}-title ${id}-description`,
-    });
-    if (modeId !== ALL_MODES) {
-      svg.style.setProperty("--step-color", modeColor(modeId));
-    }
-    const clip = svgElement("clipPath", { id: `${id}-plot` });
-    clip.append(svgElement("rect", { x: margin.left, y: margin.top, width: plotWidth, height: plotHeight }));
-    const defs = svgElement("defs");
-    defs.append(clip);
     const title = ratingTitle(modeId);
     const scope = modeId === ALL_MODES ? "across all modes" : `in ${modeLabel(modeId)} races`;
     const span = days.length === 1
       ? `${current.rating} on ${formatRaceDate(current.date)}, their only race day`
       : `from ${first.rating} on ${formatRaceDate(first.date)} to ${current.rating} on ${formatRaceDate(current.date)}, over ${days.length} race days`;
-    svg.append(
-      svgElement("title", { id: `${id}-title` }, title),
-      svgElement("desc", { id: `${id}-description` }, `${name}'s rating at the close of each race day, ${scope}: ${span}.`),
-      defs,
-    );
+    const { svg, defs, plotWidth, plotHeight, plotBottom, clipPath } = stepChartSvg({
+      id,
+      className: "chart-svg step-chart",
+      title,
+      description: `${name}'s rating at the close of each race day, ${scope}: ${span}.`,
+      width,
+      height,
+      margin,
+    });
+    if (modeId !== ALL_MODES) {
+      svg.style.setProperty("--step-color", modeColor(modeId));
+    }
+    const x = (day) => margin.left + ((day - start) / (end - start)) * plotWidth;
+    const y = (value) => plotBottom - ((value - low) / (high - low)) * plotHeight;
     for (let tick = low; tick <= high; tick += step) {
       svg.append(
         svgElement("line", { class: tick === low ? "baseline" : "grid-line", x1: margin.left, x2: width - margin.right, y1: y(tick), y2: y(tick) }),
@@ -498,7 +454,7 @@ const RacerExtras = (() => {
       points: days.map((day, index) => [xs[index], y(day.rating)]),
       endX: x(latest),
       plotBottom,
-      clipPath: `url(#${id}-plot)`,
+      clipPath,
     });
     const guide = svgElement("line", { class: "rating-chart__guide", y1: margin.top, y2: plotBottom });
     const dot = svgElement("circle", { class: "rating-chart__dot", r: STEP_CURRENT_RADIUS });
@@ -575,22 +531,6 @@ const RacerExtras = (() => {
     return svg;
   }
 
-  // The chart draws itself in each time it is rebuilt for a racer or mode, the first time it scrolls
-  // into view; the observer unobserves after each reveal, so the next one observes again. A redraw
-  // after that, as on resize, inserts finished nodes, so nothing replays.
-  function revealRating(host) {
-    if (!ratingObserver) {
-      ratingObserver = new IntersectionObserver((entries) => {
-        entries.filter((entry) => entry.isIntersecting).forEach((entry) => {
-          ratingObserver.unobserve(entry.target);
-          requestAnimationFrame(() => entry.target.classList.remove("step-chart-host--pending"));
-        });
-      }, { threshold: 0.4 });
-    }
-    host.classList.add("step-chart-host--pending");
-    ratingObserver.observe(host);
-  }
-
   // The heading, standing line and chart follow the racer page's mode picker.
   function renderRating(playerIndex, modeId = ALL_MODES) {
     const player = participants.players[playerIndex];
@@ -606,7 +546,8 @@ const RacerExtras = (() => {
         }`;
     const days = ratingDays(playerIndex, modeId);
     const host = document.querySelector("#player-rating-chart");
-    revealRating(host);
+    host.classList.add("step-chart-host--pending");
+    observeStepReveal([host]);
     mountChart(host, (width) => (days.length ? ratingChart(days, player.name, width, modeId) : emptyMessage("No rating yet.")));
   }
 

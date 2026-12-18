@@ -1,13 +1,14 @@
 // Mirrored from racetime.gg by scripts/avatar_mirror.py, so canvases can draw them.
 const AVATAR_BASE_URL = "avatars/";
-// A racetime.gg avatar `<hash>.webp` is 128 px; the face-off's 256 px copy is `<hash>-256.webp`.
-// Must match FACEOFF_SUFFIX in avatar_mirror.py.
+// A racetime.gg avatar `<hash>.webp` is 128 px; the face-off's 256 px copy `<hash>-256.webp` exists only when
+// the source upload exceeded 128 px, listed in FACEOFF_AVATARS_URL. Must match avatar_mirror.py.
 const FACEOFF_AVATAR_SUFFIX = "-256";
+const FACEOFF_AVATARS_URL = "data/avatars-256.json";
 // A Pokémon avatar is one 256 px sprite, the face-off's included. Must match AVATAR_PREFIX in
 // pokemon_avatars.py.
 const POKEMON_AVATAR_PREFIX = "pokemon-";
 const COMMENTS_URL = "data/comments.json";
-const COMMENTS_SCHEMA_VERSION = 2;
+const COMMENTS_SCHEMA_VERSION = 3;
 const PALINDROME_EVENT = "racetimevibes:palindrome";
 const DIALOG_DEFAULT_MS = 3000;
 const SPEECH_AVATAR_SIZES = { hero: 56, compact: 28 };
@@ -32,25 +33,99 @@ const MONOGRAM_TINTS = 6;
 
 const UI = (() => {
   let commentsPromise = null;
+  let faceoffAvatarSet = null;
+  let faceoffAvatarsPromise = null;
   let followListenerBound = false;
   let meListenerBound = false;
   let openDialog = null;
   const shareFormatter = new Intl.NumberFormat("en-US", { style: "percent", maximumSignificantDigits: 2 });
 
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
+  function loadFaceoffAvatars() {
+    if (!faceoffAvatarsPromise) {
+      faceoffAvatarsPromise = fetch(FACEOFF_AVATARS_URL, { cache: "no-cache" })
+        .then((response) => (response.ok ? response.json() : []))
+        .then((list) => {
+          faceoffAvatarSet = new Set(Array.isArray(list) ? list : []);
+          return faceoffAvatarSet;
+        })
+        .catch(() => {
+          faceoffAvatarSet = new Set();
+          return faceoffAvatarSet;
+        });
     }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
+    return faceoffAvatarsPromise;
   }
 
-  // The published file everywhere but the face-off, which takes a racetime.gg avatar's larger copy.
+  // Shared link/cell/control helpers used across sections.
+  function raceLink(raceIndex, text, className = null) {
+    const link = element("a", className, text);
+    link.href = RACE_ROOT + participants.races[raceIndex].r;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+
+  function racerLink(playerIndex, modeId = ALL_MODES, className = "racer-link") {
+    const player = participants.players[playerIndex];
+    const link = element("a", className, player.name);
+    link.href = playerHash(player.id, modeId);
+    return link;
+  }
+
+  function racerCell(playerIndex, size, className = "pool-racer") {
+    const cell = element("span", className);
+    cell.append(avatar(playerIndex, size), racerLink(playerIndex));
+    return cell;
+  }
+
+  function hardestTag() {
+    return tag("hardest", "Hardest", `Highest DNF rate among presets with ${participants.preset_min_races}+ races`);
+  }
+
+  function signedPoints(delta) {
+    return `${delta >= 0 ? "+" : "\u2212"}${Math.abs(delta)}`;
+  }
+
+  function seasonPeriodChoices(season) {
+    return [
+      { label: seasonLabel(season), value: false, tooltip: seasonFullLabel(season) },
+      { label: "All time", value: true },
+    ];
+  }
+
+  function renderToggleGroup(container, items, activeValue, onSelect, { buttonClass = "mode-toggle__button" } = {}) {
+    const buttons = items.map((item) => {
+      const button = element("button", buttonClass, item.label);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(item.value === activeValue));
+      if (item.tooltip && item.tooltip !== item.label) {
+        bindTooltip(button, item.tooltip);
+      }
+      button.addEventListener("click", () => {
+        buttons.forEach((candidate, index) => candidate.setAttribute("aria-pressed", String(items[index].value === item.value)));
+        onSelect(item.value);
+      });
+      return button;
+    });
+    container.replaceChildren(...buttons);
+    return buttons;
+  }
+
+  function bindSeasonSelect(select, initialValue, onChange, { allValue = SEASON_ALL_VALUE, allLabel = "All time" } = {}) {
+    const seasons = participants.seasons.map((season) => season.n).reverse();
+    select.replaceChildren(
+      ...seasons.map((season) => new Option(seasonLabel(season), String(season))),
+      new Option(allLabel, allValue),
+    );
+    select.value = initialValue === null ? allValue : String(initialValue);
+    select.addEventListener("change", () => {
+      onChange(select.value === allValue ? null : Number(select.value));
+    });
+  }
+
+  // The published file everywhere but the face-off, which takes a racetime.gg avatar's larger copy when one exists.
   function avatarFile(name, faceoff) {
-    if (!faceoff || name.startsWith(POKEMON_AVATAR_PREFIX)) {
+    if (!faceoff || name.startsWith(POKEMON_AVATAR_PREFIX) || !faceoffAvatarSet?.has(name)) {
       return name;
     }
     const dot = name.lastIndexOf(".");
@@ -102,7 +177,13 @@ const UI = (() => {
     image.loading = "lazy";
     image.decoding = "async";
     image.addEventListener("error", () => image.replaceWith(monogram(name, size)));
-    image.src = url;
+    if (faceoff && !player.a.startsWith(POKEMON_AVATAR_PREFIX) && faceoffAvatarSet === null) {
+      loadFaceoffAvatars().then(() => {
+        image.src = avatarUrl(playerIndex, { faceoff: true });
+      });
+    } else {
+      image.src = url;
+    }
     wrapper.appendChild(image);
     return wrapper;
   }
@@ -327,7 +408,7 @@ const UI = (() => {
   }
 
   function badgeArt(definition, earned) {
-    if (!earned) {
+    if (!earned || definition.still === definition.image) {
       return badgeImage(definition.still);
     }
     // Animated art falls back to its still frame for reduced-motion viewers.
@@ -454,9 +535,12 @@ const UI = (() => {
   // viewers always see the still.
   function compactArt(definition, root) {
     const image = badgeImage(definition.still);
+    if (definition.still === definition.image) {
+      return image;
+    }
     const play = (event) => {
       const wanted = event.type === "focus" ? root.matches(":focus-visible") : !isTouchPointer(event);
-      if (wanted && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (wanted && !prefersReducedMotion()) {
         image.src = definition.image;
       }
     };
@@ -542,51 +626,77 @@ const UI = (() => {
     };
   }
 
-  // A centred box over a scrim, holding only its close button; the caller appends the content.
-  // The box keeps the badge panel's class names, because the badge panel was its first user.
-  function modalPanel({ className = "", labelledBy, onClose = null }) {
+  // Shared modal/toast lifecycle: replaces any open overlay, manages backdrop, Esc/inert, timer and teardown.
+  function presentOverlay(surface, { modal = false, backdropClass = "ui-dialog-backdrop", onClose = null, duration = null, focusTarget = surface, clickSurfaceCloses = false } = {}) {
     if (openDialog) {
       openDialog.close();
     }
-    const backdrop = element("div", "ui-badge-panel-backdrop");
-    const panel = element("div", ["ui-badge-panel", className].filter(Boolean).join(" "));
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "true");
-    panel.setAttribute("aria-labelledby", labelledBy);
+    const backdrop = modal ? element("div", backdropClass) : null;
+    let timer = null;
+    let release = null;
     let closed = false;
 
-    // onClose runs last, once openDialog is cleared and focus is restored.
+    // onClose runs last, once openDialog is cleared and focus is restored, so a dialog it opens stays open.
     function close() {
       if (closed) {
         return;
       }
       closed = true;
-      // A tooltip bound inside the panel would outlive its element, which is removed before mouseleave can fire.
+      clearTimeout(timer);
       hideTooltip();
-      panel.remove();
-      backdrop.remove();
+      surface.remove();
+      if (backdrop) {
+        backdrop.remove();
+      }
       if (openDialog === handle) {
         openDialog = null;
       }
-      release();
+      if (release) {
+        release();
+      }
       if (onClose) {
         onClose();
       }
     }
 
+    const handle = { element: surface, close };
+    if (clickSurfaceCloses) {
+      surface.addEventListener("click", close);
+    }
+    if (backdrop) {
+      backdrop.addEventListener("click", close);
+      document.body.appendChild(backdrop);
+    }
+    document.body.appendChild(surface);
+    openDialog = handle;
+    if (modal) {
+      release = holdModal(close);
+      hideTooltip();
+      focusTarget.focus();
+    } else if (duration !== null) {
+      timer = setTimeout(close, duration);
+    }
+    return handle;
+  }
+
+  // A centred box over a scrim, holding only its close button; the caller appends the content.
+  // The box keeps the badge panel's class names, because the badge panel was its first user.
+  function modalPanel({ className = "", labelledBy, onClose = null }) {
+    const panel = element("div", ["ui-badge-panel", className].filter(Boolean).join(" "));
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    panel.setAttribute("aria-labelledby", labelledBy);
     const closeButton = element("button", "ui-badge-panel__close", "×");
     closeButton.type = "button";
     closeButton.setAttribute("aria-label", "Close");
-    closeButton.addEventListener("click", close);
-
-    const handle = { element: panel, close };
-    backdrop.addEventListener("click", close);
     panel.append(closeButton);
-    document.body.append(backdrop, panel);
-    openDialog = handle;
-    const release = holdModal(close);
-    hideTooltip();
-    closeButton.focus();
+    const { close } = presentOverlay(panel, {
+      modal: true,
+      backdropClass: "ui-badge-panel-backdrop",
+      onClose,
+      focusTarget: closeButton,
+    });
+    closeButton.addEventListener("click", close);
     return { panel, close };
   }
 
@@ -661,9 +771,6 @@ const UI = (() => {
   }
 
   function dialogBox(text, { modal = false, onClose = null, duration = DIALOG_DEFAULT_MS } = {}) {
-    if (openDialog) {
-      openDialog.close();
-    }
     const box = element("div", "ui-dialog", text);
     box.tabIndex = -1;
     box.setAttribute("role", modal ? "dialog" : "status");
@@ -671,48 +778,7 @@ const UI = (() => {
       box.setAttribute("aria-modal", "true");
       box.setAttribute("aria-label", text);
     }
-    const backdrop = modal ? element("div", "ui-dialog-backdrop") : null;
-    let timer = null;
-    let release = null;
-    let closed = false;
-
-    // onClose runs last, once openDialog is cleared, so a dialog it opens is not closed straight away.
-    function close() {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      clearTimeout(timer);
-      box.remove();
-      if (backdrop) {
-        backdrop.remove();
-      }
-      if (openDialog === handle) {
-        openDialog = null;
-      }
-      if (release) {
-        release();
-      }
-      if (onClose) {
-        onClose();
-      }
-    }
-
-    const handle = { element: box, close };
-    box.addEventListener("click", close);
-    if (backdrop) {
-      backdrop.addEventListener("click", close);
-      document.body.appendChild(backdrop);
-    }
-    document.body.appendChild(box);
-    openDialog = handle;
-    if (modal) {
-      release = holdModal(close);
-      box.focus();
-    } else {
-      timer = setTimeout(close, duration);
-    }
-    return handle;
+    return presentOverlay(box, { modal, onClose, duration, clickSurfaceCloses: true });
   }
 
   function comments() {
@@ -728,12 +794,19 @@ const UI = (() => {
           if (
             !payload ||
             payload.schema_version !== COMMENTS_SCHEMA_VERSION ||
+            !Array.isArray(payload.users) ||
             !payload.races ||
             typeof payload.races !== "object" ||
             Array.isArray(payload.races)
           ) {
             throw new Error(`Unexpected ${COMMENTS_URL} schema version.`);
           }
+          const races = {};
+          for (const [slug, entries] of Object.entries(payload.races)) {
+            const name = slug.includes("/") ? slug : `${RACE_PREFIX}${slug}`;
+            races[name] = entries.map(([userIndex, text, chests = null]) => [payload.users[userIndex], text, chests]);
+          }
+          payload.races = races;
           return payload;
         })
         .catch((error) => {
@@ -761,5 +834,36 @@ const UI = (() => {
     return `${days} days ago`;
   }
 
-  return { avatarUrl, avatar, monogramLetter, monogramTint, speech, tag, modeDot, crown, followStar, markRacers, syncMarks, nextBadge, time, badge, badgePanel, badgeShare, badgeRarity, modalPanel, dialogBox, comments, chestPace, relativeDay };
+  return {
+    avatarUrl,
+    avatar,
+    monogramLetter,
+    monogramTint,
+    speech,
+    tag,
+    hardestTag,
+    modeDot,
+    crown,
+    followStar,
+    markRacers,
+    syncMarks,
+    nextBadge,
+    time,
+    badge,
+    badgePanel,
+    badgeShare,
+    badgeRarity,
+    modalPanel,
+    dialogBox,
+    comments,
+    chestPace,
+    relativeDay,
+    raceLink,
+    racerLink,
+    racerCell,
+    signedPoints,
+    seasonPeriodChoices,
+    renderToggleGroup,
+    bindSeasonSelect,
+  };
 })();

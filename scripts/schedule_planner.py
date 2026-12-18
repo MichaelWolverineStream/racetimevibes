@@ -57,7 +57,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
-from html import escape
 from itertools import combinations, pairwise, permutations, product
 from pathlib import Path
 from typing import Any
@@ -67,14 +66,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 try:
     from scripts import (
         build_stats,
-        mode_overlap,
         participant_stats,
         race_archive,
         schedule_archive,
     )
 except ImportError:
     import build_stats
-    import mode_overlap
     import participant_stats
     import race_archive
     import schedule_archive
@@ -175,48 +172,6 @@ SETS = (
     RaceSet("full", {"work": 9, "casual": 10, "prime": 11}),
     RaceSet("bonanza", {"work": 10, "casual": 11, "prime": 12}),
 )
-
-SHARES = ("entrants", "fill", "equal")
-
-
-@dataclass(frozen=True)
-class Rules:
-    """The planner's own rules. SHIPPED is what the report runs; schedule_lab.py varies them."""
-
-    # Each category gets a featured race in prime time, on a weekday of its own.
-    featured: bool = True
-    # How a band's races are shared: "entrants" by each category's expected entrants in
-    # the band, "fill" by how often its rooms fired there, "equal" alike.
-    shares: str = "entrants"
-    # A category never races in a band where its rooms fired less than NEAR_NEVER_RATE.
-    band_rule: bool = True
-    # The plan file's between categories start only between two main races, on top of
-    # the main races. Off, they are main categories like the others.
-    between: bool = True
-    # Outside prime time, main races prefer to start WIDE_GAP_HOURS apart.
-    wide_gaps: bool = True
-    # Prime-time races run the category's favourite mode.
-    favourite: bool = True
-    # A race avoids the category that ran at its hour a week and a day earlier.
-    rotation: bool = True
-    # In alternate weeks, races move an hour to reach the two-hour sections the week
-    # before left empty.
-    stagger: bool = True
-    # A category marked everyHour gets a race at every hour of its open bands: such hours
-    # come first after prime time, and the category takes them first.
-    every_hour: bool = True
-    # Each date draws its hours among the equally good sets, with odds by their value,
-    # rather than taking the highest value.
-    draw: bool = True
-
-    def __post_init__(self) -> None:
-        if self.shares not in SHARES:
-            raise ScheduleError(
-                f"Unknown share rule {self.shares!r}; expected one of {', '.join(SHARES)}"
-            )
-
-
-SHIPPED = Rules()
 
 
 # Calendar --------------------------------------------------------------------
@@ -839,14 +794,49 @@ def expand_events(events: list[Event], categories: list[Category]) -> list[Event
 
 # Overlap ---------------------------------------------------------------------
 
+OVERLAP_MIN_MONTHLY_RACES = 4
+OVERLAP_MIN_CO_ACTIVE_MONTHS = 6
+
+
+def _directed_overlap(
+    racers: dict[str, dict[str, Counter[str]]], a: str, b: str, months: set[str]
+) -> float | None:
+    shared = total = 0
+    for by_month in racers.values():
+        for month, counts in by_month.items():
+            if month in months and counts[a]:
+                total += counts[a]
+                if counts[b]:
+                    shared += counts[a]
+    return shared / total if total else None
+
 
 def pair_scores(contexts: list[JsonObject], categories: list[str]) -> dict[Pair, PairScore]:
-    """Score every pair of categories with the mode overlap analysis, without intervals."""
-    monthly = mode_overlap.monthly_entries(contexts)
+    """Score every pair of categories by monthly racer overlap across co-active months."""
+    if not contexts:
+        raise ScheduleError("No races to measure overlap")
+    racers: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: defaultdict(Counter))
+    races: dict[str, Counter[str]] = defaultdict(Counter)
+    diagnostics: Counter[str] = Counter()
+    for context in contexts:
+        month = context["local_started_at"].strftime("%Y-%m")
+        mode = context["mode"]
+        races[month][mode] += 1
+        for user_id, *_rest in participant_stats._race_entries(context["race"], diagnostics):
+            racers[user_id][month][mode] += 1
+    active = {
+        mode: {month for month, counts in races.items() if counts[mode] >= OVERLAP_MIN_MONTHLY_RACES}
+        for mode in categories
+    }
     scores = {}
     for a, b in combinations(categories, 2):
-        pair = mode_overlap.pair_overlap(monthly, a, b, weights=[])
-        scores[frozenset((a, b))] = PairScore(score=pair.score, weak=pair.weak)
+        months = active[a] & active[b]
+        forward = _directed_overlap(racers, a, b, months)
+        backward = _directed_overlap(racers, b, a, months)
+        score = None if forward is None or backward is None else max(forward, backward)
+        scores[frozenset((a, b))] = PairScore(
+            score=score, weak=len(months) < OVERLAP_MIN_CO_ACTIVE_MONTHS
+        )
     return scores
 
 
@@ -1007,20 +997,19 @@ def fire_rate(counts: tuple[int, int]) -> float:
 
 
 def open_bands(
-    category: Category, rates: dict[str, dict[str, tuple[int, int]]], *, band_rule: bool = True
+    category: Category, rates: dict[str, dict[str, tuple[int, int]]]
 ) -> tuple[str, ...]:
     """Return the bands a plan category may race in.
 
-    With the band rule, every source must have fired at least NEAR_NEVER_RATE of its slots
-    there. With onlyPrimeTime, only prime time.
+    Every source must have fired at least NEAR_NEVER_RATE of its slots there. With
+    onlyPrimeTime, only prime time.
     """
     bands = ("prime",) if category.only_prime else BANDS
-    if band_rule:
-        bands = tuple(
-            band
-            for band in bands
-            if all(fire_rate(rates[source][band]) >= NEAR_NEVER_RATE for source in category.sources)
-        )
+    bands = tuple(
+        band
+        for band in bands
+        if all(fire_rate(rates[source][band]) >= NEAR_NEVER_RATE for source in category.sources)
+    )
     if not bands:
         raise ScheduleError(f"{category.name} may race in no band")
     return bands
@@ -1030,15 +1019,12 @@ def share_weights(
     categories: list[Category],
     model: Model,
     bands: dict,
-    rates: dict[str, dict[str, tuple[int, int]]],
     open_by_name: dict[str, tuple[str, ...]],
-    shares: str,
 ) -> dict[str, dict[str, float]]:
     """Return each plan category's weight in each band; 0 where the band is closed to it.
 
-    "entrants": its mean expected entrants over the band's weekday-hours, each weekday in
-    its own day group. "fill": the mean over its modes of their category's fire rate there.
-    "equal": 1.
+    A category's weight is its mean expected entrants over the band's weekday-hours, each
+    weekday in its own day group.
     """
     cells = {
         band: [
@@ -1055,12 +1041,6 @@ def share_weights(
         for band in BANDS:
             if band not in open_by_name[category.name] or not cells[band]:
                 weight = 0.0
-            elif shares == "equal":
-                weight = 1.0
-            elif shares == "fill":
-                weight = sum(
-                    fire_rate(rates[mode.source][band]) for mode in category.modes
-                ) / len(category.modes)
             else:
                 weight = sum(
                     category.at(model, group, hour) for group, hour in cells[band]
@@ -1344,13 +1324,12 @@ class Filler:
         open_by_name: dict[str, tuple[str, ...]],
         weights: dict[str, dict[str, float]],
         events: list[Event],
-        rules: Rules,
         seed: int = DEFAULT_SEED,
+        *,
+        draw: bool = True,
     ) -> None:
         self.names = [category.name for category in categories]
-        self.between_set = {
-            category.name for category in categories if rules.between and category.between
-        }
+        self.between_set = {category.name for category in categories if category.between}
         self.main_names = [name for name in self.names if name not in self.between_set]
         self.between_names = [name for name in self.names if name in self.between_set]
         self.order = {name: rank for rank, name in enumerate(self.names)}
@@ -1361,14 +1340,10 @@ class Filler:
         self.bands = bands
         self.open = open_by_name
         self.weights = weights
-        self.rules = rules
         self.seed = seed
+        self.draw = draw
         # The categories that should race at every hour of their open bands.
-        self.every_hour = (
-            [category.name for category in categories if category.every_hour]
-            if rules.every_hour
-            else []
-        )
+        self.every_hour = [category.name for category in categories if category.every_hour]
         self.by_effect = {
             effect: [event for event in events if event.effect == effect] for effect in EFFECTS
         }
@@ -1517,16 +1492,15 @@ class Filler:
         naive = start.local.replace(tzinfo=None)
         week = self.by_local.get(naive - timedelta(days=7))
         day = self.by_local.get(naive - timedelta(days=1))
-        rotate = self.rules.rotation
         hour = start.local.hour
 
         def key(name: str) -> tuple[bool, bool, float, bool, int]:
             weight = self.weights[name][start.band]
             return (
                 not (name in self.every_hour and self.hour_count[name, hour] == 0),
-                rotate and week is not None and week.category == name,
+                week is not None and week.category == name,
                 self.taken[start.band, name] / weight if weight > 0 else math.inf,
-                rotate and day is not None and day.category == name,
+                day is not None and day.category == name,
                 self.order[name],
             )
 
@@ -1638,12 +1612,11 @@ class Filler:
         options = self.open_hours(day)
         fixed = [race.start for race in self.on_day[day] if not race.between]
         first = min((start.utc for start in [*options, *fixed]), default=None)
-        reach = WIDE_GAP if self.rules.wide_gaps else RACE_LENGTH
 
         def after(last: Start | None) -> NextScore:
             # A race that far before the date's first start neither cuts its options nor
             # makes a short gap, so it scores as no race at all.
-            if last is not None and (first is None or last.utc + reach <= first):
+            if last is not None and (first is None or last.utc + WIDE_GAP <= first):
                 last = None
             return score(last)
 
@@ -1656,9 +1629,9 @@ class Filler:
                 need=wanted - len(fixed),
                 fixed=fixed,
                 previous=last,
-                wide_gaps=self.rules.wide_gaps,
+                wide_gaps=True,
                 lacking=self.lacks,
-                draw=self.rules.draw,
+                draw=self.draw,
             )
             if result is None:
                 return (0, 0, 0, 0, 0, 0.0)
@@ -1710,10 +1683,10 @@ class Filler:
                 fixed=fixed,
                 forced=forced,
                 previous=self.previous_main(day),
-                wide_gaps=self.rules.wide_gaps,
+                wide_gaps=True,
                 following=following,
                 lacking=self.lacks,
-                draw=self.rules.draw,
+                draw=self.draw,
             )
             if result is not None:
                 found.append(result)
@@ -1723,10 +1696,10 @@ class Filler:
                 need=wanted - len(fixed),
                 fixed=fixed,
                 previous=self.previous_main(day),
-                wide_gaps=self.rules.wide_gaps,
+                wide_gaps=True,
                 following=following,
                 lacking=self.lacks,
-                draw=self.rules.draw,
+                draw=self.draw,
             )
             if result is None:
                 raise ScheduleError(f"The featured races of {day} cannot all be kept")
@@ -1852,8 +1825,7 @@ class Filler:
                 and (start.local.date() - week, start.local.hour // 2) not in covered
             )
             short = (
-                self.rules.wide_gaps
-                and main_start is not None
+                main_start is not None
                 and not race.between
                 and start.utc - main_start.utc < WIDE_GAP
                 and not (main_start.band == "prime" and start.band == "prime")
@@ -1980,35 +1952,24 @@ def plan_proposal(
     events: list[Event],
     period_start: datetime,
     period_end: datetime,
-    rules: Rules,
     seed: int = DEFAULT_SEED,
 ) -> JsonObject:
     """Place one set's races over the period.
 
     `layout` is the plan file's bands (see parse_bands), `pairs` scores the plan categories
     (see category_pairs), and the avoid events already avoid each plan category with a mode
-    from a category they list (see expand_events). `rules` is SHIPPED for the report;
-    schedule_lab.py passes others. `seed` seeds the hour draw.
+    from a category they list (see expand_events). `seed` seeds the hour draw.
     """
-    if not rules.between:
-        categories = [replace(category, between=False) for category in categories]
     names = [category.name for category in categories]
     by_name = {category.name: category for category in categories}
     bands = group_bands(layout, model, categories)
     rates = band_rates(history, model, bands)
-    open_by_name = {
-        category.name: open_bands(category, rates, band_rule=rules.band_rule)
-        for category in categories
-    }
-    weights = share_weights(categories, model, bands, rates, open_by_name, rules.shares)
+    open_by_name = {category.name: open_bands(category, rates) for category in categories}
+    weights = share_weights(categories, model, bands, open_by_name)
     dates = period_dates(period_start, period_end)
-    featured = (
-        featured_slots(categories, model, history, bands, open_by_name, events, dates)
-        if rules.featured
-        else {}
-    )
+    featured = featured_slots(categories, model, history, bands, open_by_name, events, dates)
 
-    filler = Filler(categories, model, bands, open_by_name, weights, events, rules, seed)
+    filler = Filler(categories, model, bands, open_by_name, weights, events, seed)
     wanted = {day: race_set.per_day[model.group(day)] for day in dates}
     skipped = filler.place_featured(featured, dates, wanted)
     for index, day in enumerate(dates):
@@ -2018,7 +1979,7 @@ def plan_proposal(
             filler.fill_between(dates[index - 1])
     if dates:
         filler.fill_between(dates[-1])
-    moved = filler.stagger(dates) if rules.stagger else 0
+    moved = filler.stagger(dates)
     placed = filler.races()
 
     turn: Counter[str] = Counter()
@@ -2026,9 +1987,7 @@ def plan_proposal(
     for race in placed:
         category = by_name[race.category]
         start = race.start
-        favourite = not category.mixed and (
-            race.featured or (rules.favourite and start.band == "prime")
-        )
+        favourite = not category.mixed and (race.featured or start.band == "prime")
         if favourite:
             mode = category.favourite_mode
         else:
@@ -2373,7 +2332,6 @@ def analyse(
             events=events,
             period_start=period_start,
             period_end=period_end,
-            rules=SHIPPED,
             seed=seed,
         )
         for race_set in SETS
@@ -2768,845 +2726,6 @@ def write_outputs(result: JsonObject, directory: Path) -> list[Path]:
     return written
 
 
-_CSS = """
-/* One reading column: summary first, then each proposal, then events and detail. */
-:root {
-  --bg: #f2f5f3; --surface: #ffffff; --fg: #17211d; --muted: #607069; --line: #cbd3cf;
-  --seq: #1d4f5f; --on-seq: #ffffff;
-  --low: #12634a; --moderate: #8a6200; --on-moderate: #ffffff; --high: #c84a3e;
-  --display: "Barlow Condensed", "Avenir Next Condensed", "DIN Condensed", sans-serif;
-  --font: "Barlow", "Avenir Next", Avenir, "Trebuchet MS", sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #111916; --surface: #18221e; --fg: #e3ebe7; --muted: #95a59e; --line: #2d3a35;
-    --seq: #8ebccc; --on-seq: #0d1714;
-    --low: #5cc49a; --moderate: #e0b04a; --on-moderate: #1a1405; --high: #f07f72;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #111916; --surface: #18221e; --fg: #e3ebe7; --muted: #95a59e; --line: #2d3a35;
-  --seq: #8ebccc; --on-seq: #0d1714;
-  --low: #5cc49a; --moderate: #e0b04a; --on-moderate: #1a1405; --high: #f07f72;
-  color-scheme: dark;
-}
-body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font); }
-main {
-  max-width: 1040px; margin: 0 auto; display: grid; gap: 32px; padding-block: 24px;
-  padding-left: max(16px, env(safe-area-inset-left, 0px));
-  padding-right: max(16px, env(safe-area-inset-right, 0px));
-}
-h1, h2, h3, h4 { font-family: var(--display); text-wrap: balance; }
-h1 { font-size: 34px; margin: 0; line-height: 1.1; }
-h2 { font-size: 21px; margin: 0 0 4px; }
-h3 { font-size: 17px; margin: 8px 0 0; }
-p, ul { margin: 0; max-width: 68ch; }
-section { display: grid; gap: 12px; min-width: 0; }
-.lede { font-size: 17px; }
-.muted, .note { color: var(--muted); font-size: 13px; }
-.notice { border-left: 4px solid var(--moderate); background: var(--surface); padding: 10px 14px; border-radius: 4px; }
-.wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
-th, td { padding: 6px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
-.summary th { white-space: normal; vertical-align: bottom; }
-.hours th, .hours td { padding: 4px 6px; }
-.hours td.gap { font-weight: 700; color: var(--high); }
-.hours tr.all td { border-top: 2px solid var(--line); font-weight: 600; }
-th { color: var(--muted); font-weight: 600; }
-tr:last-child td, tr:last-child th { border-bottom: 0; }
-.num { text-align: right; }
-.badge { border: 1px solid var(--muted); border-radius: 3px; padding: 0 4px; color: var(--muted); font-size: 11px; margin-left: 6px; }
-.badge.star { border-color: var(--moderate); color: var(--moderate); }
-svg { display: block; }
-svg text { fill: var(--fg); font: 11px var(--font); }
-svg text.on { fill: var(--on-seq); font-weight: 700; font-size: 10px; }
-svg text.on-feat { fill: var(--on-moderate); font-weight: 700; font-size: 10px; }
-.grid { min-width: 720px; width: 100%; max-width: 900px; }
-.grid .axis { fill: var(--muted); font-size: 12px; }
-.grid .letter { fill: var(--muted); font-size: 11px; font-weight: 700; }
-.cell { stroke: var(--surface); stroke-width: 1; }
-.run { stroke: none; }
-.b-prime { fill: color-mix(in srgb, var(--low) 24%, var(--surface)); }
-.b-normal { fill: var(--surface); }
-.b-quiet { fill: color-mix(in srgb, var(--muted) 16%, var(--surface)); }
-.std { fill: var(--seq); }
-.feat { fill: var(--moderate); }
-.btw { fill: var(--seq); stroke: var(--high); stroke-width: 3; }
-.btw-feat { fill: var(--moderate); stroke: var(--high); stroke-width: 3; }
-h4 { font-size: 15px; margin: 6px 0 0; font-weight: 600; }
-.week { padding: 8px; }
-.key { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 12px; color: var(--muted); }
-.key span { display: inline-flex; gap: 6px; align-items: center; }
-.swatch { width: 14px; height: 14px; box-sizing: border-box; display: inline-block; }
-.swatch.b-prime { background: color-mix(in srgb, var(--low) 24%, var(--surface)); border: 1px solid var(--low); }
-.swatch.b-normal { background: var(--surface); border: 1px solid var(--line); }
-.swatch.b-quiet { background: color-mix(in srgb, var(--muted) 16%, var(--surface)); border: 1px dashed var(--muted); }
-.swatch.std { background: var(--seq); }
-.swatch.feat { background: var(--moderate); }
-.swatch.btw { background: var(--seq); border: 3px solid var(--high); }
-.swatch.btw-feat { background: var(--moderate); border: 3px solid var(--high); }
-details { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
-details > section { margin-top: 12px; }
-summary { cursor: pointer; font-weight: 600; }
-summary:focus-visible { outline: 2px solid var(--seq); outline-offset: 2px; }
-"""
-
-_WEEKDAY_LONG = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_CELL = 30
-
-
-def _esc(value: Any) -> str:
-    return escape(str(value))
-
-
-def _name(proposal: JsonObject) -> str:
-    return _esc(proposal["set"].capitalize())
-
-
-def _table(head: list[str], rows: list[list[str]], numeric: set[int] = frozenset()) -> str:
-    """Return a scrolling table. Cells are already-escaped HTML."""
-    header = "".join(
-        f'<th class="num">{cell}</th>' if i in numeric else f"<th>{cell}</th>"
-        for i, cell in enumerate(head)
-    )
-    body = "".join(
-        "<tr>"
-        + "".join(
-            f'<td class="num">{cell}</td>' if i in numeric else f"<td>{cell}</td>"
-            for i, cell in enumerate(row)
-        )
-        + "</tr>"
-        for row in rows
-    )
-    return (
-        f'<div class="wrap"><table><thead><tr>{header}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div>"
-    )
-
-
-def _summary_table(result: JsonObject) -> str:
-    rows = []
-    base = result["baseline"]
-    if base:
-        rows.append(
-            [
-                f"Today (season {_esc(base['season'])})",
-                f"{base['races']:,}",
-                "n/a",
-                "n/a",
-                f"{base['expected_entrants']:,.0f} expected<br>{base['actual_entrants']:,} actual",
-                f"{base['expected_entrants'] / base['races']:.2f}" if base["races"] else "n/a",
-                f"{base['expected_cancelled']:,.0f} expected<br>{base['actual_cancelled']:,} actual",
-                "n/a",
-                "n/a",
-                "n/a",
-                "n/a",
-                "n/a",
-            ]
-        )
-    rows.append(
-        [
-            "Today&rsquo;s grid, this period",
-            f"{result['period']['today_races']:,}",
-            str(TODAY_PER_DAY * 7),
-            "/".join([str(TODAY_PER_DAY)] * len(DAY_GROUPS)),
-            "n/a",
-            "n/a",
-            "n/a",
-            "n/a",
-            "n/a",
-            "n/a",
-            "n/a",
-            "n/a",
-        ]
-    )
-    best = _ranked(result)[0]
-    for proposal in result["proposals"]:
-        mark = ' <span class="badge">best per race</span>' if proposal is best else ""
-        rows.append(
-            [
-                f"<strong>{_name(proposal)}</strong>{mark}",
-                f"{proposal['races']:,}",
-                str(proposal["weekly_races"]),
-                _a_day(proposal),
-                f"{proposal['expected_entrants']:,.0f}",
-                f"{_per_race(proposal):.2f}" if proposal["races"] else "n/a",
-                f"{proposal['expected_cancelled']:,.0f}",
-                f"{_a_week(proposal):.1f}",
-                str(proposal["short_gaps"]),
-                str(len(proposal["shortfall"])),
-                str(proposal["repeats"]),
-                str(proposal["event_conflicts"]),
-            ]
-        )
-    head = [
-        "Plan",
-        "Races",
-        "Main races a week",
-        "A day (Work / Casual / Prime)",
-        "Expected entrants",
-        "Per race",
-        "Cancelled rooms",
-        "Between races a week",
-        "Short gaps",
-        "Shortfall dates",
-        "Weekly repeats",
-        "Event conflicts",
-    ]
-    # The summary's headings wrap, so all twelve columns fit a desktop page.
-    return f'<div class="summary">{_table(head, rows, numeric=set(range(1, 12)))}</div>'
-
-
-def _band_key(extra: str = "") -> str:
-    return (
-        '<div class="key">'
-        '<span><i class="swatch b-prime"></i>prime time (P)</span>'
-        '<span><i class="swatch b-normal"></i>normal hours</span>'
-        f'<span><i class="swatch b-quiet"></i>quiet hours (Q)</span>{extra}</div>'
-    )
-
-
-def _band_layout(result: JsonObject) -> str:
-    """Day group by hour grid: each cell is the band of that hour in that group."""
-    bands = _band_of(result)
-    values = {(row["group"], row["hour"]): row["value"] for row in result["proposals"][0]["bands"]}
-    size, left, head = _CELL, 56, 22
-    width, height = left + 24 * size + 2, head + len(DAY_GROUPS) * size + 2
-    parts = [
-        f'<svg class="grid" viewBox="0 0 {width} {height}" role="img" '
-        'aria-label="Band by hour for each day group">'
-    ]
-    for hour in range(24):
-        parts.append(
-            f'<text class="axis" x="{left + hour * size + size / 2}" y="{head - 7}" '
-            f'text-anchor="middle">{hour}</text>'
-        )
-    for row, group in enumerate(DAY_GROUPS):
-        y = head + row * size
-        parts.append(
-            f'<text class="axis" x="{left - 6}" y="{y + size / 2 + 4}" '
-            f'text-anchor="end">{GROUP_LABELS[group]}</text>'
-        )
-        for hour in range(24):
-            band = bands[group, hour]
-            letter = {"prime": "P", "quiet": "Q"}.get(band, "")
-            title = (
-                f"{GROUP_LABELS[group]} days, {hour:02d}:00 ET: {band} time, "
-                f"value {values[group, hour]:.2f} expected entrants"
-            )
-            parts.append(
-                f"<g><title>{_esc(title)}</title>"
-                f'<rect class="cell b-{band}" x="{left + hour * size}" y="{y}" '
-                f'width="{size}" height="{size}"/>'
-                f'<text class="letter" x="{left + hour * size + size / 2}" '
-                f'y="{y + size / 2 + 4}" text-anchor="middle">{letter}</text></g>'
-            )
-    parts.append("</svg>")
-    return "".join(parts)
-
-
-def _band_section(result: JsonObject) -> str:
-    plan = result["parameters"]["bands"]
-    groups = "".join(
-        f"<li><strong>{GROUP_LABELS[group]}</strong> ({GROUP_DAYS[group]}): "
-        f"{_esc(_band_sentence(result, group))}. Plan file: prime "
-        f"{_esc(plan[group]['prime'])}, quiet {_esc(plan[group]['quiet'])}.</li>"
-        for group in DAY_GROUPS
-    )
-    return (
-        "<section><h2>Bands</h2>"
-        '<p class="note">The bands are set by hand in the plan file, one set of ranges per '
-        "day group, and are not ranked from turnout. Each range gives Eastern Time start "
-        "hours, both ends included; the hours of neither range are normal. Each cell is a "
-        "start hour. Hover it for the model&rsquo;s value of that hour, the mean expected "
-        "entrants over the plan categories, to see whether a band still fits the demand."
-        f'</p><ul class="note">{groups}</ul>'
-        f'{_band_key()}<div class="wrap" style="padding:8px">{_band_layout(result)}</div></section>'
-    )
-
-
-def _composition_section(result: JsonObject) -> str:
-    """The plan categories, which every set shares."""
-    rows = []
-    for category in result["proposals"][0]["composition"]:
-        name = _esc(category["category"])
-        if category["mixed"]:
-            name += '<span class="badge">mixed</span>'
-        if category["between"]:
-            name += '<span class="badge star">between category</span>'
-        modes = []
-        for mode in category["modes"]:
-            text = f"{_esc(mode['name'])} &times;{mode['factor']:.2f}"
-            if mode["name"] == category["favourite_mode"]:
-                text += '<span class="badge star">&#9733; favourite</span>'
-            for note in _mode_notes(mode, category["mixed"]):
-                text += f'<span class="badge">{_esc(note)}</span>'
-            modes.append(text)
-        if category["mixed"]:
-            modes.append('<span class="badge star">&#9733; modes take turns</span>')
-        weights = "<br>".join(
-            f"{_esc(band)} {weight:.2f}" for band, weight in category["weights"].items()
-        )
-        rows.append(
-            [
-                name,
-                "<br>".join(modes),
-                _esc(", ".join(_limits(category)) or "none"),
-                _esc(", ".join(category["open_bands"])),
-                weights,
-            ]
-        )
-    head = ["Category", "Modes and turnout factor", "Limits", "Open bands", "Weight by band"]
-    left_out = (
-        f'<p class="note">Left out, with no modes listed: {_esc(", ".join(result["left_out"]))}.</p>'
-        if result["left_out"]
-        else ""
-    )
-    near_never = result["parameters"]["near_never_rate"]
-    return (
-        "<section><h2>Composition</h2>"
-        '<p class="note">Every set runs exactly these categories and modes, from the plan '
-        "file. A category races only in its open bands: those where its rooms fired at least "
-        f"{near_never:.0%} of the time (every source, for a mixed category). A weight is the "
-        "category&rsquo;s mean expected entrants in the band, and shares a band between "
-        f"categories.</p>{_table(head, rows)}{left_out}</section>"
-    )
-
-
-def _between_section(result: JsonObject) -> str:
-    """The between categories: their races in each set, and their pair score with each main one."""
-    first = result["proposals"][0]
-    if not first["between_categories"]:
-        body = '<p class="muted">No plan category is a between category: every race is a main race.</p>'
-    else:
-        scores: dict[str, list[str]] = defaultdict(list)
-        for name, main, score in _between_scores(first):
-            scores[name].append(f"{_esc(main)} {_esc(score)}")
-        rows = []
-        for name in first["between_categories"]:
-            races = [
-                next(row["between"] for row in proposal["categories"] if row["category"] == name)
-                for proposal in result["proposals"]
-            ]
-            rows.append([_esc(name), *map(str, races), "<br>".join(scores[name])])
-        head = ["Between category"] + [f"{_name(p)} races" for p in result["proposals"]]
-        head.append("Pair score with each main category")
-        body = _table(head, rows, set(range(1, len(result["proposals"]) + 1)))
-    return (
-        "<section><h2>Between categories</h2>"
-        '<p class="note">A between category shares few racers with the main ones, so its '
-        "races start only in a gap between two main races: 1 or 2 hours after one and 1 or 2 "
-        "hours before the next, one race to a gap. They come on top of a set&rsquo;s races a "
-        f"day. {_esc(CLASH_RULE)} A lower score costs fewer entrants.</p>{body}</section>"
-    )
-
-
-def _week_grid(
-    result: JsonObject,
-    proposal: JsonObject,
-    days: list[date],
-    label: str,
-) -> str:
-    """Date by hour grid of consecutive dates: band shading, and each race in its hour.
-
-    The shading is one rectangle per run of equal bands, and only races carry hover
-    text, so a whole season stays a small page.
-    """
-    bands = _band_of(result)
-    holidays = set(proposal["holidays"])
-    by_start = {(race["date"], race["hour"]): race for race in proposal["schedule"]}
-    size, left, head = _CELL, 100, 22
-    width, height = left + 24 * size + 2, head + len(days) * size + 2
-    parts = [
-        f'<svg class="grid" viewBox="0 0 {width} {height}" role="img" '
-        f'aria-label="{_esc(label)}, {_esc(proposal["set"])}">'
-    ]
-    for hour in range(24):
-        parts.append(
-            f'<text class="axis" x="{left + hour * size + size / 2}" y="{head - 7}" '
-            f'text-anchor="middle">{hour}</text>'
-        )
-    for row, day in enumerate(days):
-        iso = day.isoformat()
-        holiday = iso in holidays
-        group = "prime" if holiday else WEEKDAY_GROUPS[day.weekday()]
-        y = head + row * size
-        name = f"{WEEKDAY_SHORT[day.weekday()]} {day:%m-%d}" + (" ★" if holiday else "")
-        parts.append(
-            f'<text class="axis" x="{left - 6}" y="{y + size / 2 + 4}" text-anchor="end">'
-            f"{_esc(name)}</text>"
-        )
-        hour = 0
-        while hour < 24:
-            band = bands[group, hour]
-            end = hour
-            while end + 1 < 24 and bands[group, end + 1] == band:
-                end += 1
-            parts.append(
-                f'<rect class="run b-{band}" x="{left + hour * size}" y="{y}" '
-                f'width="{(end - hour + 1) * size}" height="{size}"/>'
-            )
-            hour = end + 1
-        for hour in range(24):
-            race = by_start.get((iso, hour))
-            if race is None:
-                continue
-            x = left + hour * size
-            title = (
-                f"{iso}{' (holiday)' if holiday else ''} {hour:02d}:00 ET, "
-                f"{bands[group, hour]} time: {race['category']}, {race['mode']}"
-            )
-            if race["featured"]:
-                title += ", featured"
-            if race["between"]:
-                title += ", between race"
-            if race["moved"]:
-                title += f", moved an hour {'later' if race['moved'] > 0 else 'earlier'}"
-            if race["between"]:
-                kind = "btw-feat" if race["featured"] else "btw"
-            else:
-                kind = "feat" if race["featured"] else "std"
-            text = "on-feat" if race["featured"] else "on"
-            parts.append(
-                f"<g><title>{_esc(title)}</title>"
-                f'<rect class="{kind}" x="{x + 3}" y="{y + 3}" '
-                f'width="{size - 6}" height="{size - 6}" rx="3"/>'
-                f'<text class="{text}" x="{x + size / 2}" y="{y + size / 2 + 4}" '
-                f'text-anchor="middle">{_esc(race["category"][:3])}</text></g>'
-            )
-    parts.append("</svg>")
-    return "".join(parts)
-
-
-def _weeks(result: JsonObject) -> list[list[date]]:
-    """Return the period's dates in Monday to Sunday weeks, the first and last maybe partial."""
-    first = date.fromisoformat(result["period"]["start"][:10])
-    weeks: list[list[date]] = []
-    for offset in range(result["period"]["days"]):
-        day = first + timedelta(days=offset)
-        if not weeks or day.weekday() == 0:
-            weeks.append([])
-        weeks[-1].append(day)
-    return weeks
-
-
-def _full_schedule(result: JsonObject, proposal: JsonObject) -> str:
-    """Every date of the period, one grid under a heading for each Monday to Sunday week."""
-    blocks = []
-    for number, days in enumerate(_weeks(result), 1):
-        label = f"Week {number}: {days[0]:%a %Y-%m-%d} to {days[-1]:%a %Y-%m-%d}"
-        blocks.append(
-            f"<h4>{_esc(label)}</h4>"
-            f'<div class="wrap week">{_week_grid(result, proposal, days, f"Week {number}")}</div>'
-        )
-    return "".join(blocks)
-
-
-_SCHEDULE_KEY = _band_key(
-    '<span><i class="swatch std"></i>race (first letters of its category)</span>'
-    '<span><i class="swatch feat"></i>featured race</span>'
-    '<span><i class="swatch btw"></i>between race</span>'
-    '<span><i class="swatch btw-feat"></i>featured between race</span>'
-    "<span>&#9733; holiday</span>"
-)
-
-
-def _featured_table(proposal: JsonObject) -> str:
-    rows = [
-        [
-            _esc(item["category"]) + ('<span class="badge">between race</span>' if item["between"] else ""),
-            _WEEKDAY_LONG[item["weekday"]],
-            f"{item['hours'][0]:02d}:00",
-            f"{item['hours'][1]:02d}:00",
-            _esc(item["mode"] or f"rotates: {', '.join(item['rotates'])}"),
-            str(item["races"]),
-            _esc(", ".join(item["skipped"]) or "none"),
-        ]
-        for item in proposal["featured"]
-    ]
-    head = [
-        "Category",
-        "Weekday",
-        "Weeks 1, 3, 5&hellip; (ET)",
-        "Weeks 2, 4, 6&hellip; (ET)",
-        "Mode",
-        "Races",
-        "Skipped dates",
-    ]
-    return _table(head, rows, {5})
-
-
-def _categories_table(proposal: JsonObject) -> str:
-    rows = [
-        [
-            _esc(item["category"]),
-            str(item["races"]),
-            str(item["prime"]),
-            str(item["normal"]),
-            str(item["quiet"]),
-            str(item["featured"]),
-            str(item["between"]),
-        ]
-        for item in proposal["categories"]
-    ]
-    head = ["Category", "Races", "Prime", "Normal", "Quiet", "Featured", "Between"]
-    return _table(head, rows, set(range(1, 7)))
-
-
-# The darkest shading of a races-by-hour cell, in percent of --seq over the surface.
-_HOURS_SHADE = 35
-
-
-def _hours_table(proposal: JsonObject) -> str:
-    """Each category's races by Eastern Time start hour over the period, with an All row of
-    the hour totals and a Total column. A category's cells are shaded by count; zero cells
-    are blank, except the hours the proposal lists as uncovered for a category marked every
-    hour: those show a bold 0, unshaded, with a title that names the missing race."""
-    rows = proposal["categories"]
-    uncovered = proposal["uncovered"]
-    peak = max((count for row in rows for count in row["by_hour"]), default=0)
-
-    def cell(count: int, title: str, shade: bool, gap: bool = False) -> str:
-        if gap:
-            return f'<td class="num gap" title="{_esc(title)}">0</td>'
-        if not count:
-            return '<td class="num"></td>'
-        style = (
-            f' style="background:color-mix(in srgb, var(--seq) '
-            f'{round(_HOURS_SHADE * count / peak)}%, var(--surface))"'
-            if shade
-            else ""
-        )
-        return f'<td class="num"{style} title="{_esc(title)}">{count}</td>'
-
-    def line(name: str, counts: list[int], shade: bool, css: str = "") -> str:
-        missing = uncovered.get(name, [])
-        cells = "".join(
-            cell(count, f"{name}, {hour:02d}:00 ET: {count} races", shade)
-            if hour not in missing
-            else cell(0, f"{name}: no race at {hour:02d}:00 ET", False, gap=True)
-            for hour, count in enumerate(counts)
-        )
-        return f"<tr{css}><td>{_esc(name)}</td>{cells}<td class=\"num\">{sum(counts)}</td></tr>"
-
-    totals = [sum(row["by_hour"][hour] for row in rows) for hour in range(24)]
-    body = "".join(line(row["category"], row["by_hour"], True) for row in rows)
-    body += line("All", totals, False, ' class="all"')
-    head = "<th>Category</th>" + "".join(f'<th class="num">{hour}</th>' for hour in range(24))
-    head += '<th class="num">Total</th>'
-    return (
-        f'<div class="hours"><div class="wrap"><table><thead><tr>{head}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div></div>"
-    )
-
-
-def _proposal_section(result: JsonObject, proposal: JsonObject, is_first: bool) -> str:
-    notice = (
-        f'<p class="notice"><strong>Notice.</strong> {_esc(proposal["notice"])}</p>'
-        if proposal["notice"]
-        else ""
-    )
-    short = (
-        f'<p class="notice"><strong>Short of races on:</strong> {_esc(_shortfall(proposal))}.</p>'
-        if proposal["shortfall"]
-        else ""
-    )
-    every_hour_note = (
-        " A 0 marks an hour a category marked every hour has no race at."
-        if any(proposal["uncovered"].values())
-        else ""
-    )
-    return (
-        f"<details{' open' if is_first else ''}>"
-        f"<summary>{_name(proposal)}: {proposal['weekly_races']} main races a week, "
-        f"{proposal['races']:,} races in the period</summary>"
-        f'<section><p class="note">{_esc(proposal["description"])}</p>{notice}{short}'
-        "<h3>Full schedule</h3>"
-        '<p class="note">Every date of the period by start hour, Eastern Time, one grid for '
-        "each Monday to Sunday week. Cells are shaded by the band of that date&rsquo;s day "
-        "group, and a holiday takes the Prime group&rsquo;s bands. In weeks 2, 4, 6 and so on, "
-        f"{proposal['moved']:,} races moved an hour into the two-hour sections the week before "
-        "left empty. Featured races never move: they alternate between their two hours "
-        "instead. Hover a race for its date, hour, band, category and mode, and whether it "
-        f"moved.</p>{_SCHEDULE_KEY}{_full_schedule(result, proposal)}"
-        "<h3>Featured races</h3>"
-        '<p class="note">Each featured race alternates week by week between two adjacent '
-        "hours: the first in weeks 1, 3, 5 and so on, the second in weeks 2, 4, 6.</p>"
-        f"{_featured_table(proposal)}"
-        "<h3>Categories</h3>"
-        f"{_categories_table(proposal)}"
-        "<h3>Races by hour</h3>"
-        '<p class="note">How many races of each category start at each Eastern Time hour '
-        "over the whole period, featured and between races included. Empty cells are zero."
-        f"{every_hour_note}</p>{_hours_table(proposal)}</section></details>"
-    )
-
-
-def _proposal_sections(result: JsonObject) -> str:
-    blocks = "".join(
-        _proposal_section(result, proposal, index == 0)
-        for index, proposal in enumerate(result["proposals"])
-    )
-    return f"<section><h2>The four proposals</h2>{blocks}</section>"
-
-
-def _event_section(result: JsonObject) -> str:
-    rows = [
-        [
-            _esc(event["name"]),
-            _esc(event["effect"]),
-            "every week" if event["weekly"] else "one date",
-            _esc(", ".join(event["categories"]) or "all"),
-            str(event["occurrences"]),
-        ]
-        for event in result["events"]
-    ]
-    body = (
-        _table(["Event", "Effect", "When", "Categories", "In the period"], rows, {4})
-        if rows
-        else '<p class="muted">No external events in the plan.</p>'
-    )
-    return f"<section><h2>Events</h2>{body}</section>"
-
-
-def _holiday_section(result: JsonObject) -> str:
-    dates = [date.fromisoformat(day) for day in result["period"]["holidays"]]
-    listed = ", ".join(f"{WEEKDAY_SHORT[day.weekday()]} {day.isoformat()}" for day in dates)
-    names = ", ".join(result["parameters"]["holidays"])
-    body = (
-        f"{_esc(listed)} count as Prime days."
-        if dates
-        else "No holidays fall in the period."
-    )
-    return (
-        f"<section><h2>Holidays</h2><p>{body}</p>"
-        f'<p class="note">The planner treats these as holidays: {_esc(names)}. A holiday '
-        "takes the Prime day group, with its bands and its races a day. Featured races keep "
-        "their weekday and their two hours.</p></section>"
-    )
-
-
-def _method_note(result: JsonObject) -> str:
-    p = result["parameters"]
-    sets = "; ".join(
-        f"{race_set['name'].capitalize()} "
-        + ", ".join(str(race_set["per_day"][group]) for group in DAY_GROUPS)
-        + f" ({race_set['weekly']} a week)"
-        for race_set in p["sets"]
-    )
-    groups = " ".join(
-        f"{GROUP_LABELS[group]}: {_esc(_band_sentence(result, group))}." for group in DAY_GROUPS
-    )
-    return (
-        "<p>Every slot the alttpr.racing schedule ever held is joined to the race it became. "
-        "A slot that never became an archived race was cancelled (rooms with fewer than two "
-        "entrants are never archived), so it counts as zero entrants. Over the last "
-        f"{p['history_days']} days, a race&rsquo;s expected turnout is its category&rsquo;s "
-        "average in that four-hour part of the Eastern Time day, adjusted for the exact hour "
-        "of the date&rsquo;s day group and for the mode.</p>"
-        "<p>Days fall into three groups: Work (Monday to Wednesday), Casual (Thursday and "
-        "Friday) and Prime (Saturday, Sunday and the common US days off: "
-        f"{_esc(', '.join(p['holidays']))}). The plan file sets each group&rsquo;s prime "
-        "time and quiet hours by hand; the other hours are normal. "
-        f"{groups}</p>"
-        "<p>The plan file lists the categories and modes; the planner picks none of its own. "
-        "Between categories race only in a gap between two main races, on top of the main "
-        "races. Each set runs a fixed number of main races a day in the Work, Casual and "
-        f"Prime groups: {_esc(sets)}.</p>"
-        "<p>Each category first gets a featured race in prime time, on a weekday of its own, "
-        "alternating week by week between two adjacent hours, picked from its own record at "
-        "those hours. Each date "
-        f"then takes its main races at least {p['race_hours']} hours apart, at the hours "
-        "that hold the most prime races. Next come the hours a category marked every hour "
-        "still lacks, so such a category races at every hour of the season; then the fewest "
-        "short gaps and the most normal hours. Among the hour sets equal by all of these, "
-        "the date draws one, with odds by the hours&rsquo; expected turnout, using seed "
-        f"{p['seed']} (another <code>--seed</code> draws another season). Outside prime time "
-        f"{p['wide_gap_hours']} hours apart is preferred, so a race goes to a quiet hour "
-        "before a normal-hour gap shrinks to 2 hours. A short gap is two consecutive main "
-        f"races less than {p['wide_gap_hours']} hours apart, unless both start in prime time. "
-        "A lookahead ranks each date&rsquo;s hours together with the next date&rsquo;s best "
-        "hours after them, so the next date keeps room for its races a day and a late race "
-        "pays for the early hours and short gaps it costs the next date.</p>"
-        "<p>Main prime-time races are given out first, then normal, then quiet, and the hours "
-        "a category marked every hour lacks are given out before the others. A category "
-        "marked every hour that has no race yet at an hour takes it first. Each race goes "
-        "to the main category furthest below its share of that band, and a band is shared by "
-        "expected turnout. A race avoids the category that ran at the same hour a week "
-        "earlier, then the one that ran a day earlier, and never breaks a daily or weekly "
-        "limit or an event&rsquo;s rule. A between category races whenever it is behind its "
-        "own share of a band, in a gap 1 or 2 hours after one main race and 1 or 2 hours "
-        "before the next, one race to a gap.</p>"
-        f"<p>A category never races in a band where its rooms fired less than "
-        f"{p['near_never_rate']:.0%} of the time. Its prime-time races run its favourite "
-        "mode, and its other races take its modes in turn.</p>"
-        "<p><strong>Limits.</strong> Expected turnout is an average of the past year, not a "
-        "forecast of growth or decline. Cancelled slots are inferred from missing archived "
-        "races. The bands are set by hand, not learned: the page shows the model&rsquo;s "
-        "value of each hour next to them, so a band that no longer fits the demand can be "
-        "seen. The demand model cannot see that a category&rsquo;s races draw fewer racers "
-        "the more of them run on one date, so the strongest categories take the most races. "
-        "A band can be closed to a category by bad luck when it has few slots there. Holiday "
-        "factors come almost entirely from weekends. Overlap scores are an upper bound on "
-        "conflict between categories, and the ladder has rarely run races an hour apart. "
-        "Spoiler&rsquo;s overlap scores are weak evidence and high, so its between races "
-        "score low even though the plan file treats it as a category that shares few racers. "
-        "A mode with no recent slots counts at its category&rsquo;s average.</p>"
-    )
-
-
-def render_html(result: JsonObject) -> str:
-    """Return the self-contained HTML report: no scripts, no external requests.
-
-    The page follows the claude.ai Artifact page contract: publishing wraps it
-    in the document skeleton, so it starts at its own <title> and <style>.
-    """
-    history = result["history"]
-    period = result["period"]
-    weekly = [race_set["weekly"] for race_set in result["parameters"]["sets"]]
-    fewest, most = min(weekly), max(weekly)
-    return f"""<title>Schedule Proposals</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<style>{_CSS}</style>
-<main>
-<header>
-<h1>Schedule Proposals</h1>
-<p class="lede">Four ladder schedules for {period['days']} days, from {fewest} to {most}
-races a week plus the races that start between them, built from how many racers came to
-every past slot.</p>
-<p class="muted">Period {_esc(period['start'][:10])} to {_esc(period['last_day'])}
-({period['days']} days, Eastern Time), in a season of {period['weeks']} weeks; the next
-season starts on {_esc(period['next_season'])}. Learned from {history['slots']:,} scheduled slots,
-{_esc(history['start'])} to {_esc(history['end'])}: {history['fired']:,} fired,
-{history['cancelled']:,} cancelled. Generated {_esc(result['generated_at'][:10])}.</p>
-</header>
-<section><h2>Summary</h2>
-<p class="note">Today&rsquo;s grid would run {period['today_races']:,} races in the period.
-Expected entrants count each race&rsquo;s turnout from the history.</p>
-{_summary_table(result)}</section>
-{_band_section(result)}
-{_composition_section(result)}
-{_between_section(result)}
-{_proposal_sections(result)}
-{_event_section(result)}
-{_holiday_section(result)}
-<section><h2>Method and limits</h2>{_method_note(result)}</section>
-</main>
-"""
-
-
-_RATES_CSS = """
-:root { --low-rate: #fbe3df; --on-low-rate: #8f2a20; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --low-rate: #4a2420; --on-low-rate: #ffb4a9; }
-}
-:root[data-theme="dark"] { --low-rate: #4a2420; --on-low-rate: #ffb4a9; }
-/* 24 hour columns fit the 1040px reading column; a phone scrolls the grid in its box. */
-.rates th, .rates td { padding: 3px 2px; text-align: center; }
-.rates th:first-child { text-align: left; padding-left: 8px; }
-.rates td { min-width: 28px; border-left: 1px solid var(--line); font-size: 12px; }
-.rates td.r-low { background: var(--low-rate); color: var(--on-low-rate); font-weight: 700; outline: 2px solid var(--on-low-rate); outline-offset: -2px; }
-.rates td.r-closed { background-image: repeating-linear-gradient(135deg, transparent 0 4px, var(--line) 4px 5px); color: var(--muted); }
-.rates td.r-closed.r-low { color: var(--on-low-rate); }
-.rates .x { margin-left: 2px; font-weight: 700; }
-.swatch.r-low { background: var(--low-rate); border: 2px solid var(--on-low-rate); }
-.swatch.r-closed { background: var(--surface) repeating-linear-gradient(135deg, transparent 0 4px, var(--muted) 4px 5px); border: 1px solid var(--line); }
-"""
-
-
-def _rate_cell(row: JsonObject) -> str:
-    """Return one grid cell: the whole-percent rate, marked low and closed, blank if untried."""
-    classes = [name for name, flag in (("r-low", row["low"]), ("r-closed", row["closed"])) if flag]
-    attribute = f' class="{" ".join(classes)}"' if classes else ""
-    if row["rate"] is None:
-        return f"<td{attribute}></td>"
-    title = f"{row['fired']} fired of {row['scheduled']} scheduled"
-    marker = '<span class="x">&times;</span>' if row["closed"] else ""
-    return f'<td{attribute} title="{_esc(title)}">{row["rate"] * 100:.0f}{marker}</td>'
-
-
-def _band_rate_table(rows: list[JsonObject]) -> str:
-    """Return one category's fired and scheduled slots and fire rate in each band."""
-    body = [
-        [
-            _esc(row["band"]),
-            f"{row['fired']:,}",
-            f"{row['scheduled']:,}",
-            f"{row['rate']:.0%}" if row["scheduled"] else "n/a",
-            '<span class="badge">closed</span>' if row["closed"] else "open",
-        ]
-        for row in rows
-    ]
-    return _table(["Band", "Fired", "Scheduled", "Rate", "Status"], body, {1, 2, 3})
-
-
-def _rate_grid(category: str, rows: list[JsonObject], band_rows: list[JsonObject]) -> str:
-    """Return the weekday-by-hour table of one category, and its band rates."""
-    head = "<th></th>" + "".join(f"<th>{hour}</th>" for hour in range(24))
-    body = "".join(
-        f"<tr><th>{WEEKDAY_SHORT[weekday]}</th>"
-        + "".join(_rate_cell(row) for row in rows if row["weekday"] == weekday)
-        + "</tr>"
-        for weekday in range(7)
-    )
-    scheduled = sum(row["scheduled"] for row in rows)
-    fired = sum(row["fired"] for row in rows)
-    return (
-        f"<section><h2>{_esc(category)}</h2>"
-        f'<p class="note">{fired:,} fired of {scheduled:,} scheduled, {fired / scheduled:.0%}.</p>'
-        f'<div class="wrap"><table class="rates"><thead><tr>{head}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div>"
-        f"{_band_rate_table(band_rows)}</section>"
-    )
-
-
-def render_rates_html(result: JsonObject) -> str:
-    """Return the success-rate page: a weekday-by-hour grid per category, same page contract."""
-    by_category: dict[str, list[JsonObject]] = defaultdict(list)
-    for row in result["success_rates"]:
-        by_category[row["category"]].append(row)
-    by_band: dict[str, list[JsonObject]] = defaultdict(list)
-    for row in result["band_rates"]:
-        by_band[row["category"]].append(row)
-
-    def share(category: str) -> float:
-        rows = by_category[category]
-        return sum(row["fired"] for row in rows) / max(1, sum(row["scheduled"] for row in rows))
-
-    ordered = sorted(by_category, key=lambda category: (-share(category), category))
-    history = result["history"]
-    low = result["parameters"]["low_rate"]
-    near_never = result["parameters"]["near_never_rate"]
-    grids = "".join(
-        _rate_grid(category, by_category[category], by_band[category]) for category in ordered
-    )
-    return f"""<title>Category Success Rates</title>
-<meta name="claude:viewport-fit-sides" content="cover">
-<style>{_CSS}{_RATES_CSS}</style>
-<main>
-<header>
-<h1>Category Success Rates</h1>
-<p class="lede">For each category, weekday and hour: how often a scheduled slot fired.</p>
-<p class="muted">History window {_esc(history['start'])} to {_esc(history['end'])}, Eastern
-Time. Generated {_esc(result['generated_at'][:10])}. Categories are ordered by their overall
-fired share, highest first, and every category with slots in the window has a grid.</p>
-</header>
-<section><h2>Legend</h2>
-<div class="key">
-<span><span class="swatch r-low"></span>low: a rate below {low:.0%}, shown bold and outlined</span>
-<span><span class="swatch r-closed"></span>&times; closed: the category fired less than
-{near_never:.0%} of its slots in this hour&rsquo;s band, so the planner will not use the band</span>
-<span>blank: never scheduled</span>
-</div>
-<p class="note">A cell shows the rate as a whole percentage; hover it for the fired and
-scheduled counts. The table under each grid gives the category&rsquo;s fire rate in each
-band, prime, normal and quiet, as the planner counts it. A mixed plan category, such as
-throwback, has no grid of its own, because its races count under their own categories.</p></section>
-{grids}
-</main>
-"""
-
 
 # Command line ----------------------------------------------------------------
 
@@ -3651,18 +2770,6 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="write each proposal as CSV and JSON, and the success rates as CSV, to this directory",
     )
-    parser.add_argument(
-        "--html",
-        type=Path,
-        default=None,
-        help="also write the self-contained HTML report to this path",
-    )
-    parser.add_argument(
-        "--rates",
-        type=Path,
-        default=None,
-        help="also write the success-rate page to this path",
-    )
     args = parser.parse_args()
     if args.weeks is not None and args.weeks < 1:
         parser.error("--weeks must be at least 1")
@@ -3693,12 +2800,6 @@ def main() -> int:
     if args.out is not None:
         for path in write_outputs(result, args.out):
             print(f"Wrote {path}")
-    if args.html is not None:
-        args.html.write_text(render_html(result), encoding="utf-8")
-        print(f"Wrote {args.html}")
-    if args.rates is not None:
-        args.rates.write_text(render_rates_html(result), encoding="utf-8")
-        print(f"Wrote {args.rates}")
     return 0
 
 

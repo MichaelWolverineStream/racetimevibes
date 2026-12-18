@@ -202,7 +202,10 @@ def current_favourites(
 
 
 def favourite_change_times(
-    bios: Mapping[str, Sequence], catalogue: Catalogue
+    bios: Mapping[str, Sequence],
+    catalogue: Catalogue,
+    *,
+    favourites: Mapping[str, int | Literal["random"] | None] | None = None,
 ) -> dict[str, datetime]:
     """Return when each racer last added, switched or dropped their favourite Pokémon.
 
@@ -219,9 +222,17 @@ def favourite_change_times(
         if not entry[3]:
             continue  # a timeline of one bio has no change
         timeline = [*entry[3], [entry[0], entry[2]]]
-        favourites = [favourite_pokemon(text, catalogue) for text, _since in timeline]
+        current = (
+            favourites[user_id]
+            if favourites is not None and user_id in favourites
+            else favourite_pokemon(entry[0], catalogue)
+        )
+        timeline_favs = [
+            *(favourite_pokemon(text, catalogue) for text, _since in entry[3]),
+            current,
+        ]
         for index in range(len(timeline) - 1, 0, -1):
-            if favourites[index] != favourites[index - 1]:
+            if timeline_favs[index] != timeline_favs[index - 1]:
                 changes[user_id] = race_archive.parse_timestamp(
                     timeline[index][1], "bio since time"
                 )
@@ -247,6 +258,8 @@ def assign(
     racetime_avatars: Collection[str],
     bios: Mapping[str, Sequence],
     catalogue: Catalogue,
+    *,
+    favourites: Mapping[str, int | Literal["random"] | None] | None = None,
 ) -> dict[str, str]:
     """Return {user_id: avatar name}: favourites first, then random Pokémon.
 
@@ -265,8 +278,11 @@ def assign(
 
     random_pass = []
     for user_id in order:
-        bio = bios.get(user_id)
-        favourite = favourite_pokemon(bio[0] if bio else None, catalogue)
+        if favourites is not None:
+            favourite = favourites.get(user_id)
+        else:
+            bio = bios.get(user_id)
+            favourite = favourite_pokemon(bio[0] if bio else None, catalogue)
         if favourite == RANDOM or (favourite is None and user_id not in racetime_avatars):
             random_pass.append(user_id)
         elif favourite is not None:
@@ -330,7 +346,7 @@ def refresh_pokedex(
     pokemon_dir: Path = POKEMON_DIR, *, loader: JsonLoader | None = None
 ) -> JsonObject:
     """Rewrite pokedex.json from PokeAPI's pokemon and species lists, ordered by id."""
-    load = loader or race_archive._get_json
+    load = loader or race_archive.get_json
     pokedex = {}
     for key, url in POKEAPI_LISTS.items():
         names = fetch_names(url, key, load)

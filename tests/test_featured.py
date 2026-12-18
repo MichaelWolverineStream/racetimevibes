@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from scripts import featured, race_overrides
+from scripts import featured, overrides
 
 
 DAY_ZERO = date(2026, 3, 1)
@@ -267,7 +267,7 @@ class CommittedFeaturedTests(unittest.TestCase):
         cls.data = json.loads(PARTICIPANTS_PATH.read_text(encoding="utf-8"))
         cls.races = cls.data["races"]
         cls.user_ids = [player["id"] for player in cls.data["players"]]
-        barred = frozenset(disqualification.racer for disqualification in race_overrides.load())
+        barred = frozenset(disqualification.racer for disqualification in overrides.load_race_overrides())
         cls.picks = featured.replay(cls.races, cls.user_ids, cls.data["modes"], barred)
 
     def test_there_are_picks(self):

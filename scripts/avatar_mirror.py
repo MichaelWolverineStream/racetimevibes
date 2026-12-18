@@ -48,8 +48,10 @@ OUTPUT_DIR = SITE_DIR / "avatars"
 AVATAR_SIDE = 128
 # Twice the face-off's 128 px avatar (--faceoff-avatar in faceoff.css). Only it uses this file.
 FACEOFF_SIDE = 256
-# `<hash>.webp` has its face-off copy at `<hash>-256.webp`. Must match FACEOFF_AVATAR_SUFFIX in ui.js.
+# `<hash>.webp` has its face-off copy at `<hash>-256.webp` only when larger than 128 px.
+# Must match FACEOFF_AVATAR_SUFFIX and FACEOFF_AVATARS_URL in site/ui.js.
 FACEOFF_SUFFIX = f"-{FACEOFF_SIDE}"
+FACEOFF_MANIFEST_NAME = "avatars-256.json"
 WEBP_QUALITY = 90
 # Applied after shrinking only. Resizing alone came out 13-22% softer than a browser's own
 # downscale of the upload (edge contrast on 12 large uploads against Chrome); this light
@@ -119,10 +121,9 @@ def _observations(
         fetched_at = race_archive.parse_timestamp(envelope["fetched_at"], "fetched_at")
         key = (fetched_at, 0, _race_start(race), race.get("name") or "")
         for entrant in race.get("entrants") or []:
-            user = entrant.get("user") if isinstance(entrant, dict) else None
-            user_id = user.get("id") if isinstance(user, dict) else None
-            if isinstance(user_id, str) and user_id:
-                seen.setdefault(user_id, []).append((key, user.get("avatar")))
+            user_id = race_archive.entrant_user_id(entrant)
+            if user_id:
+                seen.setdefault(user_id, []).append((key, entrant["user"].get("avatar")))
 
     for user_id, (url, first_seen) in observations.items():
         key = (
@@ -135,52 +136,51 @@ def _observations(
     return seen
 
 
-def current_avatar_urls(
+def resolve_avatars(
     envelopes: list[JsonObject],
     observations: Mapping[str, list[str | None]],
-) -> dict[str, str]:
-    """Return each racer's most recently observed avatar URL that can be mirrored.
+) -> tuple[dict[str, str], dict[str, datetime]]:
+    """Return `(current_urls, change_times)` from one observation pass.
 
     An observation is either a race file (each identified entrant's avatar as of the
     envelope's `fetched_at`) or a leaderboard observation (`user_id -> [URL or None,
     first-seen time]`). The newest wins and a leaderboard observation wins a tie. Race
     files that tie are ordered by race start time, then name. A racer whose winning
-    observation is null, off racetime.gg/media or not a raster image has no entry.
+    observation is null, off racetime.gg/media or not a raster image has no URL entry.
+    Changes are dated at the first sighting of the current `mirror_name` after the latest
+    observation whose value differed from it.
     """
     current: dict[str, str] = {}
+    changes: dict[str, datetime] = {}
     for user_id, seen in _observations(envelopes, observations).items():
-        # max() returns the first of equal items: the first-seen of equal keys wins.
-        _key, url = max(seen, key=lambda item: item[0])
-        if mirror_name(url) is not None:
-            current[user_id] = url
-    return current
+        # Newest first. Reverse sort keeps equal keys in original order, matching max().
+        newest_first = sorted(seen, key=lambda item: item[0], reverse=True)
+        newest_url = newest_first[0][1]
+        newest_name = mirror_name(newest_url)
+        if newest_name is not None:
+            current[user_id] = newest_url
+        for index, (_key, url) in enumerate(newest_first):
+            # The same URL always has the same mirror name, so hash only a different one.
+            if url != newest_url and mirror_name(url) != newest_name:
+                changes[user_id] = newest_first[index - 1][0][0]
+                break
+    return current, changes
+
+
+def current_avatar_urls(
+    envelopes: list[JsonObject],
+    observations: Mapping[str, list[str | None]],
+) -> dict[str, str]:
+    """Return each racer's most recently observed avatar URL that can be mirrored."""
+    return resolve_avatars(envelopes, observations)[0]
 
 
 def avatar_change_times(
     envelopes: list[JsonObject],
     observations: Mapping[str, list[str | None]],
 ) -> dict[str, datetime]:
-    """Return when each racer last changed their racetime.gg avatar.
-
-    Observations are compared by `mirror_name`, so None means no mirrorable upload. The
-    change is dated at the first sighting of the current value after the latest
-    observation whose value differed from it. Removing the upload, or switching to a URL
-    that cannot be mirrored, is a change; two different unmirrorable URLs are not. A
-    racer seen with one value only has no entry.
-    """
-    changes: dict[str, datetime] = {}
-    for user_id, seen in _observations(envelopes, observations).items():
-        # Newest first. A reverse sort keeps equal keys in their original order, so the
-        # first entry is the one current_avatar_urls picks with max().
-        newest_first = sorted(seen, key=lambda item: item[0], reverse=True)
-        newest_url = newest_first[0][1]
-        newest_name = mirror_name(newest_url)
-        for index, (_key, url) in enumerate(newest_first):
-            # The same URL always has the same mirror name, so hash only a different one.
-            if url != newest_url and mirror_name(url) != newest_name:
-                changes[user_id] = newest_first[index - 1][0][0]
-                break
-    return changes
+    """Return when each racer last changed their racetime.gg avatar."""
+    return resolve_avatars(envelopes, observations)[1]
 
 
 def is_raster(data: bytes, extension: str) -> bool:
@@ -206,6 +206,8 @@ class WebpInfo:
     animated: bool
     # The sum of the frame durations of an animated image; 0 for a still one.
     duration_ms: int
+    # Loop count from the ANIM chunk (0 means loop forever); None for a still image.
+    loop: int | None = None
 
 
 def _riff_chunks(data: bytes, start: int, end: int):
@@ -253,8 +255,10 @@ def webp_info(data: bytes) -> WebpInfo:
         frames = [frame for frame_tag, frame in chunks if frame_tag == b"ANMF"]
         if not frames or any(len(frame) < 16 for frame in frames):
             raise ValueError("animated WebP file has no well-formed frames")
+        anim = next((body for chunk_tag, body in chunks if chunk_tag == b"ANIM"), None)
+        loop = int.from_bytes(anim[4:6], "little") if anim and len(anim) >= 6 else None
         duration = sum(int.from_bytes(frame[12:15], "little") for frame in frames)
-        return WebpInfo(width, height, True, duration)
+        return WebpInfo(width, height, True, duration, loop)
     raise ValueError(f"unrecognised WebP {tag!r} chunk")
 
 
@@ -345,6 +349,9 @@ def convert_avatar(data: bytes, extension: str, tool: str) -> dict[int, bytes]:
 
         files: dict[int, bytes] = {}
         for side in (AVATAR_SIDE, FACEOFF_SIDE):
+            if side == FACEOFF_SIDE and source_side <= AVATAR_SIDE:
+                files[side] = files[AVATAR_SIDE]
+                continue
             # A square no larger than the side is kept as it is, pixel for pixel.
             shrink = ["-resize", f"{side}x{side}", *SHARPEN] if source_side > side else []
             resized = [*square, *shrink, *colours]
@@ -362,7 +369,7 @@ def convert_avatar(data: bytes, extension: str, tool: str) -> dict[int, bytes]:
 
 
 def _fetch_avatar(url: str) -> bytes:
-    return race_archive._get_bytes(
+    return race_archive.get_bytes(
         url, f"Avatar {url}", IMAGE_ACCEPT, limit=MAX_AVATAR_BYTES
     )
 
@@ -395,15 +402,9 @@ def mirror_plan(
     Raises AvatarMirrorError if participants.json is unreadable, or names a file the
     archive does not explain or a sprite that does not exist.
     """
-    # build_stats imports this module via participant_stats, so import it at call time.
-    try:
-        from scripts import build_stats
-    except ImportError:
-        import build_stats
-
     published = _published_avatars(participants_path)
     spans = schedule_archive.season_spans(schedule_archive.load_schedule(archive_dir))
-    envelopes = build_stats.included_envelopes(race_archive.load_races(archive_dir), spans)
+    envelopes = schedule_archive.included_envelopes(race_archive.load_races(archive_dir), spans)
     urls = current_avatar_urls(envelopes, race_archive.load_racer_avatars(archive_dir))
 
     downloads: dict[str, str] = {}
@@ -434,12 +435,8 @@ def _present_files(output_dir: Path) -> set[str]:
 
 
 def _missing_downloads(plan: MirrorPlan, present: set[str]) -> list[str]:
-    """Return the racetime.gg avatar names missing either of their two files."""
-    return [
-        name
-        for name in sorted(plan.downloads)
-        if name not in present or faceoff_name(name) not in present
-    ]
+    """Return the racetime.gg avatar names missing their base file."""
+    return [name for name in sorted(plan.downloads) if name not in present]
 
 
 def pending(
@@ -465,12 +462,14 @@ def mirror(
 ) -> dict[str, int]:
     """Make output_dir hold exactly the avatar files participants.json names.
 
-    A racetime.gg avatar `<hash>.webp` is downloaded when it or its face-off copy
-    (`faceoff_name`) is missing, and converted into both (see `convert_avatar`). A
-    Pokémon avatar is copied from its sprite in pokemon_dir when the copy is missing or
-    differs. An avatar that fails to download, validate or convert is skipped with a
-    warning and retried on the next run; with no ImageMagick, every download is. Returns
-    the counts of avatars downloaded, copied, removed and failed.
+    A racetime.gg avatar `<hash>.webp` is downloaded when missing, and converted (see
+    `convert_avatar`); its face-off copy (`faceoff_name`) is written only when it differs
+    from the 128 px file. Any pre-existing byte-identical face-off copy is removed, and
+    `<participants_dir>/avatars-256.json` lists the avatars that have one. A Pokémon
+    avatar is copied from its sprite in pokemon_dir when the copy is missing or differs.
+    An avatar that fails to download, validate or convert is skipped with a warning and
+    retried on the next run; with no ImageMagick, every download is. Returns the counts
+    of avatars downloaded, copied, removed and failed.
     """
     load = loader or _fetch_avatar
     plan = mirror_plan(participants_path, archive_dir, pokemon_dir)
@@ -523,7 +522,11 @@ def mirror(
             failed += 1
             continue
         race_archive.write_bytes_atomic(files[AVATAR_SIDE], output_dir / name)
-        race_archive.write_bytes_atomic(files[FACEOFF_SIDE], output_dir / faceoff_name(name))
+        faceoff_path = output_dir / faceoff_name(name)
+        if files[FACEOFF_SIDE] != files[AVATAR_SIDE]:
+            race_archive.write_bytes_atomic(files[FACEOFF_SIDE], faceoff_path)
+        elif faceoff_path.is_file() or faceoff_path.is_symlink():
+            faceoff_path.unlink()
         downloaded += 1
 
     copied = 0
@@ -551,10 +554,30 @@ def mirror(
 
     kept = {*plan.downloads, *map(faceoff_name, plan.downloads), *plan.sprites}
     removed = 0
+    for name in sorted(plan.downloads):
+        base_path = output_dir / name
+        faceoff_path = output_dir / faceoff_name(name)
+        if (
+            base_path.is_file()
+            and faceoff_path.is_file()
+            and not faceoff_path.is_symlink()
+            and faceoff_path.read_bytes() == base_path.read_bytes()
+        ):
+            faceoff_path.unlink()
+            removed += 1
     for path in output_dir.iterdir():
         if path.name not in kept and (path.is_symlink() or path.is_file()):
             path.unlink()
             removed += 1
+
+    faceoff_avatars = sorted(
+        name
+        for name in plan.downloads
+        if (output_dir / faceoff_name(name)).is_file()
+    )
+    race_archive.write_json_atomic(
+        faceoff_avatars, participants_path.parent / FACEOFF_MANIFEST_NAME
+    )
 
     return {
         "downloaded": downloaded,

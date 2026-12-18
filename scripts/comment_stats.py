@@ -9,11 +9,13 @@ from typing import Any
 
 # Supports both `python3 scripts/build_stats.py` and `from scripts import comment_stats`.
 try:
-    from scripts import participant_stats
+    from scripts import participant_stats, race_archive
 except ImportError:
     import participant_stats
+    import race_archive
 
-COMMENTS_SCHEMA_VERSION = 2
+COMMENTS_SCHEMA_VERSION = 3
+RACE_PREFIX = "alttpr-ladder/"
 MAX_COMMENT_LENGTH = 500
 CHEST_COUNT_RANGE = (30, 300)
 CHESTS_PER_HOUR_RANGE = (30, 175)
@@ -96,12 +98,9 @@ def _race_comments(race: JsonObject) -> list[list[Any]]:
 
     comments = []
     for entrant in entrants:
-        if not isinstance(entrant, dict):
-            continue
-        user = entrant.get("user")
-        user_id = user.get("id") if isinstance(user, dict) else None
-        text = entrant.get("comment")
-        if not isinstance(user_id, str) or not user_id or not isinstance(text, str):
+        user_id = race_archive.entrant_user_id(entrant)
+        text = entrant.get("comment") if isinstance(entrant, dict) else None
+        if not user_id or not isinstance(text, str):
             continue
         text = text.strip()[:MAX_COMMENT_LENGTH].strip()
         if text:
@@ -116,24 +115,38 @@ def build_comments_payload(
     *,
     generated_at: datetime | None = None,
 ) -> JsonObject:
-    """Map each included race with comments to its [user id, text, chest count] entries.
+    """Map each included race slug with comments to `[user_index, text]` (or `[user_index, text, chests]`).
 
-    The chest count is parsed from the text and is None when it has none.
+    `users` is the sorted lookup table of commenter user IDs; `races` keys strip `RACE_PREFIX`.
     """
     ordered = sorted(
         contexts,
         key=lambda context: (context["started_at"], context["race"].get("name") or ""),
     )
-    races: dict[str, list[list[Any]]] = {}
+    raw_races: list[tuple[str, list[list[Any]]]] = []
+    user_set: set[str] = set()
     for context in ordered:
         race = context["race"]
         comments = _race_comments(race)
         if comments:
-            races[race["name"]] = comments
+            raw_races.append((race["name"].removeprefix(RACE_PREFIX), comments))
+            for user_id, *_ in comments:
+                user_set.add(user_id)
+
+    users = sorted(user_set)
+    user_index = {user_id: index for index, user_id in enumerate(users)}
+    races: dict[str, list[list[Any]]] = {
+        slug: [
+            [user_index[user_id], text] if chests is None else [user_index[user_id], text, chests]
+            for user_id, text, chests in comments
+        ]
+        for slug, comments in raw_races
+    }
 
     generated = (generated_at or datetime.now(UTC)).astimezone(UTC)
     return {
         "schema_version": COMMENTS_SCHEMA_VERSION,
-        "generated_at": generated.isoformat().replace("+00:00", "Z"),
+        "generated_at": race_archive.format_timestamp(generated, seconds=False),
+        "users": users,
         "races": races,
     }

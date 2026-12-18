@@ -51,10 +51,30 @@ class ArchiveError(RuntimeError):
     """Raised when race data cannot be archived or the archive is invalid."""
 
 
-def _get_bytes(url: str, label: str, accept: str, limit: int | None = None) -> bytes:
+def is_int(value: Any) -> bool:
+    """Return True for a plain integer, excluding booleans."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def entrant_user_id(entrant: Any) -> str | None:
+    """Return a non-empty racetime.gg user ID from an entrant dict, or None."""
+    user = entrant.get("user") if isinstance(entrant, dict) else None
+    user_id = user.get("id") if isinstance(user, dict) else None
+    return user_id if isinstance(user_id, str) and user_id else None
+
+
+def get_bytes(
+    url: str,
+    label: str,
+    accept: str,
+    limit: int | None = None,
+    *,
+    allow_404: bool = False,
+) -> bytes | None:
     """Fetch one response body with bounded retries for transient failures.
 
     With a limit, at most limit + 1 bytes are read, so the caller can reject a longer body.
+    With allow_404, HTTP 404 returns None instead of raising ArchiveError.
     """
     request = Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
 
@@ -63,6 +83,8 @@ def _get_bytes(url: str, label: str, accept: str, limit: int | None = None) -> b
             with urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 return response.read() if limit is None else response.read(limit + 1)
         except HTTPError as error:
+            if allow_404 and error.code == 404:
+                return None
             is_transient = error.code == 429 or 500 <= error.code < 600
             if not is_transient or attempt == NETWORK_ATTEMPTS:
                 raise ArchiveError(f"{label} failed with HTTP {error.code}") from error
@@ -75,14 +97,16 @@ def _get_bytes(url: str, label: str, accept: str, limit: int | None = None) -> b
     raise AssertionError("network retry loop exited unexpectedly")
 
 
-def _get_json(url: str, label: str) -> JsonObject:
-    """Fetch one JSON object with bounded retries for transient failures."""
-    body = _get_bytes(url, label, "application/json")
+def get_json(url: str, label: str, *, allow_404: bool = False, expect_object: bool = True) -> Any:
+    """Fetch one JSON response with bounded retries for transient failures."""
+    body = get_bytes(url, label, "application/json", allow_404=allow_404)
+    if body is None:
+        return None
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as error:
         raise ArchiveError(f"{label} returned invalid JSON") from error
-    if not isinstance(payload, dict):
+    if expect_object and not isinstance(payload, dict):
         raise ArchiveError(f"{label} returned a non-object JSON response")
     return payload
 
@@ -92,12 +116,12 @@ def fetch_page(page: int) -> JsonObject:
     query = urlencode(
         {"page": page, "per_page": PER_PAGE, "show_entrants": "true"}
     )
-    return _get_json(f"{SOURCE_URL}?{query}", f"Page {page}")
+    return get_json(f"{SOURCE_URL}?{query}", f"Page {page}")
 
 
 def fetch_leaderboards() -> JsonObject:
     """Fetch the category leaderboards, whose rankings carry current user profiles."""
-    return _get_json(LEADERBOARDS_URL, "Leaderboards")
+    return get_json(LEADERBOARDS_URL, "Leaderboards")
 
 
 def _page_metadata(payload: JsonObject, page: int) -> tuple[int, int, list[JsonObject]]:
@@ -105,11 +129,9 @@ def _page_metadata(payload: JsonObject, page: int) -> tuple[int, int, list[JsonO
     num_pages = payload.get("num_pages")
     races = payload.get("races")
     if (
-        not isinstance(count, int)
-        or isinstance(count, bool)
+        not is_int(count)
         or count < 0
-        or not isinstance(num_pages, int)
-        or isinstance(num_pages, bool)
+        or not is_int(num_pages)
         or num_pages < 1
         or not isinstance(races, list)
         or any(not isinstance(race, dict) for race in races)
@@ -121,18 +143,19 @@ def _page_metadata(payload: JsonObject, page: int) -> tuple[int, int, list[JsonO
 def parse_timestamp(value: Any, field_name: str) -> datetime:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{field_name} is missing")
-    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-    parsed = datetime.fromisoformat(normalized)
+    parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         raise ValueError(f"{field_name} has no UTC offset")
     return parsed.astimezone(UTC)
 
 
-def _format_timestamp(value: datetime) -> str:
-    return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+def format_timestamp(value: datetime, *, seconds: bool = True) -> str:
+    utc = value.astimezone(UTC)
+    text = utc.isoformat(timespec="seconds") if seconds else utc.isoformat()
+    return text.replace("+00:00", "Z")
 
 
-def _completion_time(race: JsonObject) -> datetime:
+def completion_time(race: JsonObject) -> datetime:
     value = race.get("ended_at") or race.get("cancelled_at")
     try:
         return parse_timestamp(value, "ended_at/cancelled_at")
@@ -157,7 +180,7 @@ def is_settled(race: JsonObject, now: datetime) -> bool:
     return (
         race.get("recorded") is True
         or race.get("recordable") is False
-        or _completion_time(race) < now - SETTLE_LIMIT
+        or completion_time(race) < now - SETTLE_LIMIT
     )
 
 
@@ -206,7 +229,7 @@ def load_races(archive_dir: Path = ARCHIVE_DIR) -> list[JsonObject]:
 
     envelopes.sort(
         key=lambda envelope: (
-            _completion_time(envelope["race"]),
+            completion_time(envelope["race"]),
             envelope["race"]["name"],
         ),
         reverse=True,
@@ -214,18 +237,24 @@ def load_races(archive_dir: Path = ARCHIVE_DIR) -> list[JsonObject]:
     return envelopes
 
 
-def load_racer_names(archive_dir: Path = ARCHIVE_DIR) -> dict[str, str]:
-    """Return the current display name of every racer seen on the leaderboards."""
-    path = archive_dir / RACER_NAMES_FILE
+def read_json_map(path: Path, label: str) -> JsonObject:
+    """Read a JSON object from `path`, returning {} if the file does not exist."""
     if not path.exists():
         return {}
     try:
-        names = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
         raise ArchiveError(f"{path} is not valid JSON") from error
-    if not isinstance(names, dict) or any(
-        not isinstance(name, str) or not name for name in names.values()
-    ):
+    if not isinstance(payload, dict):
+        raise ArchiveError(f"{path} is not {label}")
+    return payload
+
+
+def load_racer_names(archive_dir: Path = ARCHIVE_DIR) -> dict[str, str]:
+    """Return the current display name of every racer seen on the leaderboards."""
+    path = archive_dir / RACER_NAMES_FILE
+    names = read_json_map(path, "a map of user IDs to names")
+    if any(not isinstance(name, str) or not name for name in names.values()):
         raise ArchiveError(f"{path} is not a map of user IDs to names")
     return names
 
@@ -238,14 +267,7 @@ def load_racer_avatars(
     Maps a user ID to [avatar URL or None, first-seen timestamp].
     """
     path = archive_dir / RACER_AVATARS_FILE
-    if not path.exists():
-        return {}
-    try:
-        avatars = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ArchiveError(f"{path} is not valid JSON") from error
-    if not isinstance(avatars, dict):
-        raise ArchiveError(f"{path} is not a map of user IDs to avatar observations")
+    avatars = read_json_map(path, "a map of user IDs to avatar observations")
     for observation in avatars.values():
         if (
             not isinstance(observation, list)
@@ -263,7 +285,7 @@ def load_racer_avatars(
 def _envelope(race: JsonObject, fetched_at: datetime) -> JsonObject:
     return {
         "schema_version": ARCHIVE_SCHEMA_VERSION,
-        "fetched_at": _format_timestamp(fetched_at),
+        "fetched_at": format_timestamp(fetched_at),
         "race": race,
     }
 
@@ -274,10 +296,10 @@ def _horizon(
     """Return how far back the listing must be re-read; None means every page."""
     if not archived:
         return None
-    newest = max(_completion_time(envelope["race"]) for envelope in archived.values())
+    newest = max(completion_time(envelope["race"]) for envelope in archived.values())
     return min(
         [newest - OVERLAP]
-        + [_completion_time(envelope["race"]) for envelope in pending.values()]
+        + [completion_time(envelope["race"]) for envelope in pending.values()]
     )
 
 
@@ -306,7 +328,7 @@ def _read_listing(
 
         for race in races:
             name = _checked_race_name(race.get("name"))
-            completion = _completion_time(race)
+            completion = completion_time(race)
             if previous_completion is not None and completion > previous_completion:
                 raise ArchiveError(
                     "Races were not returned in non-increasing completion order"
@@ -394,16 +416,16 @@ def sync_racer_avatars(
     _leaderboard_names(leaderboards)  # Rejects a malformed payload before it is read.
     current = _leaderboard_avatars(leaderboards)
     avatars = load_racer_avatars(archive_dir)
-    seen_at = _format_timestamp(now)
-    added = sum(user_id not in avatars for user_id in current)
-    changed = sum(
-        user_id in avatars and avatars[user_id][0] != avatar
-        for user_id, avatar in current.items()
-    )
+    seen_at = format_timestamp(now)
+    added = changed = 0
+    for user_id, avatar in current.items():
+        if user_id not in avatars:
+            added += 1
+            avatars[user_id] = [avatar, seen_at]
+        elif avatars[user_id][0] != avatar:
+            changed += 1
+            avatars[user_id] = [avatar, seen_at]
     if added or changed:
-        for user_id, avatar in current.items():
-            if user_id not in avatars or avatars[user_id][0] != avatar:
-                avatars[user_id] = [avatar, seen_at]
         write_json_atomic(dict(sorted(avatars.items())), archive_dir / RACER_AVATARS_FILE)
     return added, changed
 
@@ -459,7 +481,7 @@ def sync(
     # Oldest first, so an interrupted run never leaves a gap behind the newest file.
     for race, fetched_at in sorted(
         new_races + refreshed_races,
-        key=lambda item: (_completion_time(item[0]), item[0]["name"]),
+        key=lambda item: (completion_time(item[0]), item[0]["name"]),
     ):
         write_json_atomic(_envelope(race, fetched_at), race_path(archive_dir, race["name"]))
 

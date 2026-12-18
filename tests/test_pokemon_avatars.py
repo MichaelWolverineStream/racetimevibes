@@ -250,17 +250,30 @@ class AssignTests(RealCatalogueCase):
         self.assertEqual(pokemon_avatars.assign(["a"], {"a"}, bios, catalogue), {})
 
     def test_random_picks_come_from_the_pool_and_are_unused_while_possible(self):
-        order = [f"user{n}" for n in range(300)]
-        result = pokemon_avatars.assign(order, set(), {}, self.catalogue)
+        # 20 species in the pool, 5 extra outside it: 20 users fill the pool uniquely.
+        names = {n: f"mon{n}" for n in range(1, 26)}
+        pool = {n: f"mon{n}" for n in range(1, 21)}
+        with tempfile.TemporaryDirectory() as root:
+            catalogue = pokemon_avatars.load_catalogue(
+                fake_dir(root, names, pool, [f"{n}.png" for n in range(1, 26)])
+            )
+        order = [f"user{n}" for n in range(20)]
+        result = pokemon_avatars.assign(order, set(), {}, catalogue)
         ids = [int(re.match(r"pokemon-(\d+)", name).group(1)) for name in result.values()]
-        self.assertEqual(len(set(ids)), 300)
-        self.assertTrue(set(ids) <= set(self.catalogue.pool))
-        self.assertTrue(all(number <= 1025 for number in ids))
+        self.assertEqual(len(set(ids)), 20)
+        self.assertEqual(set(ids), set(catalogue.pool))
 
     def test_random_avoids_pokemon_taken_as_favourites(self):
-        order = ["fan"] + [f"user{n}" for n in range(1024)]
+        # 20 species in the pool; Pikachu (25) is taken as a favourite, so the other 19 users take the rest.
+        pool_ids = [25] + list(range(1, 20))
+        names = {n: "pikachu" if n == 25 else f"mon{n}" for n in pool_ids}
+        with tempfile.TemporaryDirectory() as root:
+            catalogue = pokemon_avatars.load_catalogue(
+                fake_dir(root, names, names, [f"{n}.png" for n in pool_ids])
+            )
+        order = ["fan"] + [f"user{n}" for n in range(19)]
         result = pokemon_avatars.assign(
-            order, set(), self.bios(fan="favourite pokemon is pikachu"), self.catalogue
+            order, set(), self.bios(fan="favourite pokemon is pikachu"), catalogue
         )
         pikachu = [name for name in result.values() if re.fullmatch(r"pokemon-25(-[a-z0-9]+)*\.png", name)]
         self.assertEqual(pikachu, ["pokemon-25.png"])

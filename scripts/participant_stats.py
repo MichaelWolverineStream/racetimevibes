@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import re
-import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -15,28 +14,29 @@ from zoneinfo import ZoneInfo
 try:
     from scripts import (
         avatar_mirror,
-        badge_overrides as badge_overrides_module,
         featured,
         highlights,
         ladder_rating,
+        overrides,
         pokemon_avatars,
+        race_archive,
         schedule_archive,
-        season_names as season_names_module,
         season_ratings,
     )
 except ImportError:
     import avatar_mirror
-    import badge_overrides as badge_overrides_module
     import featured
     import highlights
     import ladder_rating
+    import overrides
     import pokemon_avatars
+    import race_archive
     import schedule_archive
-    import season_names as season_names_module
     import season_ratings
 
 
-PARTICIPANT_SCHEMA_VERSION = 24
+PARTICIPANT_SCHEMA_VERSION = 25
+RACE_PREFIX = "alttpr-ladder/"
 # At least two days of runway even at one slot an hour, so a page built up to two hours
 # earlier still has races to show.
 UPCOMING_SLOTS = 48
@@ -44,7 +44,6 @@ STATUS_CODES = {"done": 0, "dnf": 1, "dq": 2}
 OTHER_STATUS_CODE = 3
 DONE_STATUS_CODE = STATUS_CODES["done"]
 DQ_STATUS_CODE = STATUS_CODES["dq"]
-ALL_MODES = "all"
 DURATION_PATTERN = re.compile(
     r"^P(?!$)(?:(\d+(?:\.\d+)?)D)?"
     r"(?:T(?!$)(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$"
@@ -101,7 +100,7 @@ def _entrant_place(entrant: JsonObject, race_name: str) -> int | None:
     place = entrant.get("place")
     if place is None:
         return None
-    if not isinstance(place, int) or isinstance(place, bool) or place < 1:
+    if not race_archive.is_int(place) or place < 1:
         raise ParticipantDataError(
             f"Race {race_name} has entrant place {place!r} that is not a positive integer"
         )
@@ -124,7 +123,11 @@ def racer_ids(race: JsonObject) -> frozenset[str]:
     return frozenset(ids)
 
 
-def _race_entries(race: JsonObject, diagnostics: Counter[str]) -> list[list[Any]]:
+def _race_entries(
+    race: JsonObject,
+    diagnostics: Counter[str],
+    commenters: set[str] | None = None,
+) -> list[list[Any]]:
     race_name = race.get("name", "<unnamed>")
     entrants = race.get("entrants")
     if not isinstance(entrants, list):
@@ -149,6 +152,8 @@ def _race_entries(race: JsonObject, diagnostics: Counter[str]) -> list[list[Any]
                 f"Race {race_name} contains a duplicate entrant user ID"
             )
         seen.add(user_id)
+        if commenters is not None and _has_comment(entrant):
+            commenters.add(user_id)
         status_code = STATUS_CODES.get(status_value, OTHER_STATUS_CODE)
         place = _entrant_place(entrant, race_name)
         seconds = parse_finish_seconds(entrant.get("finish_time"))
@@ -159,96 +164,6 @@ def _race_entries(race: JsonObject, diagnostics: Counter[str]) -> list[list[Any]
                 diagnostics["finishes_without_time"] += 1
         entries.append([user_id, name, place, status_code, seconds])
     return entries
-
-
-def _is_finisher(place: int | None, status_code: int) -> bool:
-    return status_code == DONE_STATUS_CODE and place is not None
-
-
-def _blank_row(player_index: int) -> JsonObject:
-    return {
-        "p": player_index,
-        "races": 0,
-        "dnf": 0,
-        "dq": 0,
-        "wins": 0,
-        "diamond": 0,
-        "gold": 0,
-        "silver": 0,
-        "bronze": 0,
-        "times": [],
-    }
-
-
-def _finalize_row(row: JsonObject) -> JsonObject:
-    times = row.pop("times")
-    return row | {
-        "podiums": sum(row[name] for name in highlights.MEDALS),
-        "median_seconds": statistics.median(times) if times else None,
-    }
-
-
-def _add_entry(
-    totals: dict[int, JsonObject], race: JsonObject, entry: tuple | list
-) -> None:
-    """Add one race entry to a leaderboard's totals, starting the racer's row on first sight."""
-    player_index, place, status_code, seconds, *_rating = entry
-    row = totals.get(player_index)
-    if row is None:
-        row = totals[player_index] = _blank_row(player_index)
-    row["races"] += 1
-    if _is_finisher(place, status_code):
-        if seconds is not None:
-            row["times"].append(seconds)
-        if place == 1:
-            row["wins"] += 1
-        earned = highlights.medal(place, race["n"])
-        if earned is not None:
-            row[earned] += 1
-    elif status_code == DQ_STATUS_CODE:
-        row["dq"] += 1
-    else:
-        row["dnf"] += 1
-
-
-def _ranked_rows(totals: dict[int, JsonObject], players: list[JsonObject]) -> list[JsonObject]:
-    rows = [_finalize_row(row) for row in totals.values()]
-    rows.sort(
-        key=lambda row: (
-            -row["diamond"],
-            -row["gold"],
-            -row["silver"],
-            -row["bronze"],
-            -row["races"],
-            players[row["p"]]["name"].casefold(),
-        )
-    )
-    return rows
-
-
-def _leaderboards(
-    races: list[JsonObject],
-    players: list[JsonObject],
-    modes: list[str],
-    mode_index: Mapping[str, int],
-) -> list[JsonObject]:
-    """Return the all-modes leaderboard, then one per mode, from a single pass over the races.
-
-    Each board's totals start a racer's row at their first race on that board, which
-    is the order the stable sort falls back to on ties.
-    """
-    all_totals: dict[int, JsonObject] = {}
-    mode_totals: dict[int, dict[int, JsonObject]] = {mode_index[mode]: {} for mode in modes}
-    for race in races:
-        in_mode = mode_totals.get(race["m"])
-        for entry in race["e"]:
-            _add_entry(all_totals, race, entry)
-            if in_mode is not None:
-                _add_entry(in_mode, race, entry)
-    boards = [{"mode": ALL_MODES, "rows": _ranked_rows(all_totals, players)}]
-    for mode in modes:
-        boards.append({"mode": mode, "rows": _ranked_rows(mode_totals[mode_index[mode]], players)})
-    return boards
 
 
 def _rating_fields(rating: ladder_rating.PlayerRating | None) -> JsonObject:
@@ -263,10 +178,21 @@ def _rating_fields(rating: ladder_rating.PlayerRating | None) -> JsonObject:
     }
 
 
-def _mode_rating_fields(rating: ladder_rating.PlayerRating | None) -> JsonObject:
-    """Return a mode rating's published fields: its points and finishes, not μ or σ."""
-    fields = _rating_fields(rating)
-    return {"rating": fields["rating"], "finishes": fields["finishes"]}
+def _pack_streaks(boards: Mapping[str, JsonObject]) -> JsonObject:
+    """Flatten `{kind: {"best": rows}}` to `{kind: rows}`."""
+    return {kind: board["best"] for kind, board in boards.items()}
+
+
+def _pack_records(records: JsonObject) -> JsonObject:
+    """Return `records` with flattened all-time and per-season streak boards."""
+    return {
+        **records,
+        "streaks": _pack_streaks(records["streaks"]),
+        "seasons": {
+            season: {**board, "streaks": _pack_streaks(board["streaks"])}
+            for season, board in records["seasons"].items()
+        },
+    }
 
 
 def _upcoming(
@@ -274,7 +200,7 @@ def _upcoming(
     schedule_modes: list[JsonObject],
     staged: list[JsonObject],
     spans: list[schedule_archive.SeasonSpan],
-    modes: list[str],
+    mode_index: Mapping[str, int],
 ) -> list[list]:
     """The latest started slot, then the next scheduled slots, as [time, mode name,
     published mode index, season].
@@ -299,7 +225,7 @@ def _upcoming(
             [
                 int(row["time"]),
                 mode["name"],
-                modes.index(category) if category in modes else None,
+                mode_index.get(category) if category is not None else None,
                 schedule_archive.season_of(schedule_archive.slot_time(row), spans),
             ]
         )
@@ -319,10 +245,11 @@ def build_participant_payload(
     bios: Mapping[str, list] | None = None,
     pokemon: pokemon_avatars.Catalogue | None = None,
     schedule: list[JsonObject] | None = None,
+    spans: list[schedule_archive.SeasonSpan] | None = None,
     ledgers: Mapping[int, season_ratings.Ledger] | None = None,
     schedule_modes: list[JsonObject] | None = None,
     season_names: Mapping[int, str] | None = None,
-    badge_overrides: Sequence[badge_overrides_module.Override] | None = None,
+    badge_overrides: Sequence[overrides.BadgeOverride] | None = None,
     featured_barred: frozenset[str] = frozenset(),
     preset_slots: list[JsonObject] | None = None,
     schedule_counted_through: str | None = None,
@@ -371,15 +298,11 @@ def build_participant_payload(
     staged: list[JsonObject] = []
     for race_number, context in enumerate(ordered):
         race = context["race"]
-        entries = _race_entries(race, diagnostics)
+        commenters: set[str] = set()
+        entries = _race_entries(race, diagnostics, commenters)
         for user_id, name, *_rest in entries:
             names[user_id] = name
             first_race.setdefault(user_id, race_number)
-        commenters: set[str] = set()
-        for entrant in race["entrants"]:
-            identity = _entrant_identity(entrant)
-            if identity is not None and _has_comment(entrant):
-                commenters.add(identity[0])
         staged.append(
             {
                 "r": race.get("name"),
@@ -400,11 +323,17 @@ def build_participant_payload(
         if user_id in names:
             names[user_id] = name
 
-    racetime_urls = avatar_mirror.current_avatar_urls(envelopes or [], avatar_observations or {})
+    racetime_urls, upload_changes = avatar_mirror.resolve_avatars(
+        envelopes or [], avatar_observations or {}
+    )
     avatars = {user_id: avatar_mirror.mirror_name(url) for user_id, url in racetime_urls.items()}
+    favourites: dict[str, Any] = {}
     if pokemon is not None:
+        favourites = pokemon_avatars.current_favourites(bios or {}, pokemon)
         order = sorted(names, key=lambda user_id: (first_race[user_id], user_id))
-        avatars.update(pokemon_avatars.assign(order, set(avatars), bios or {}, pokemon))
+        avatars.update(
+            pokemon_avatars.assign(order, set(avatars), bios or {}, pokemon, favourites=favourites)
+        )
 
     ordered_players = sorted(names.items(), key=lambda item: (item[1].casefold(), item[0]))
     players = [{"id": user_id, "name": name} for user_id, name in ordered_players]
@@ -415,15 +344,14 @@ def build_participant_payload(
     # a favourite of `random` hides it too.
     # Random Pokémon picks never count: they can reshuffle when other racers change.
     zone = ZoneInfo(timezone_name)
-    upload_changes = avatar_mirror.avatar_change_times(envelopes or [], avatar_observations or {})
     favourite_changes: dict[str, datetime] = {}
     favourite_holders: set[str] = set()
     if pokemon is not None:
-        favourite_changes = pokemon_avatars.favourite_change_times(bios or {}, pokemon)
+        favourite_changes = pokemon_avatars.favourite_change_times(
+            bios or {}, pokemon, favourites=favourites
+        )
         favourite_holders = {
-            user_id
-            for user_id, favourite in pokemon_avatars.current_favourites(bios or {}, pokemon).items()
-            if favourite is not None
+            user_id for user_id, favourite in favourites.items() if favourite is not None
         }
     changed = []
     for user_id, index in player_index.items():
@@ -454,7 +382,6 @@ def build_participant_payload(
         {
             "r": row["r"],
             "m": mode_index[row["mode"]],
-            "mode": row["mode"],
             "d": row["d"],
             "h": row["h"],
             # The exact start, for the Rando Sicko window and the published `u`.
@@ -482,7 +409,8 @@ def build_participant_payload(
     # season's mode, as computed now or as a locked season's ledger holds them.
     schedule = schedule or []
     ledgers = ledgers or {}
-    spans = schedule_archive.season_spans(schedule)
+    if spans is None:
+        spans = schedule_archive.season_spans(schedule)
     season_races = [
         season_ratings.Race(
             row["r"],
@@ -502,8 +430,8 @@ def build_participant_payload(
         ladder_rating.rate_by_season(records, len(players), to_rate).points(),
         ledgers,
     )
-    upcoming = _upcoming(schedule, schedule_modes or [], staged, spans, modes)
-    by_hand = badge_overrides_module.resolve(badge_overrides or [], records, players)
+    upcoming = _upcoming(schedule, schedule_modes or [], staged, spans, mode_index)
+    by_hand = overrides.resolve_badge_overrides(badge_overrides or [], records, players)
     derived = highlights.compute(
         records,
         players=players,
@@ -514,25 +442,47 @@ def build_participant_payload(
         granted=by_hand.granted,
     )
 
+    badge_index = {badge["id"]: i for i, badge in enumerate(derived["badges"])}
     for index, (player, (user_id, _name)) in enumerate(zip(players, ordered_players)):
         rating = ratings.players[index]
         if user_id in avatars:
             player["a"] = avatars[user_id]
         player.update(_rating_fields(rating))
-        player["mode_ratings"] = {
-            str(mode): _mode_rating_fields(by_player[index])
-            for mode, by_player in mode_ratings.players.items()
-            if by_player[index] is not None
+        info = derived["players"][index]
+        progress = {
+            str(badge_index[bid]): value
+            for bid, value in info["progress"].items()
+            if value > 0
         }
-        player.update(derived["players"][index])
+        if progress:
+            player["progress"] = progress
+        badge_items = {
+            str(badge_index[bid]): items for bid, items in info["badge_items"].items()
+        }
+        if badge_items:
+            player["badge_items"] = badge_items
+        streaks = {
+            kind: entry["current"]
+            for kind, entry in info["streaks"].items()
+            if entry["current"] is not None
+        }
+        if streaks:
+            player["streaks"] = streaks
+        claim = info["claim"]
+        if claim is not None:
+            player["claim"] = (
+                ["badge", badge_index[claim[1]], claim[2]] if claim[0] == "badge" else claim
+            )
         if index in by_hand.notes:
-            player["badge_notes"] = by_hand.notes[index]
+            player["badge_notes"] = {
+                str(badge_index[bid]): note for bid, note in by_hand.notes[index].items()
+            }
 
     races = []
     for index, record in enumerate(records):
         points = season_points[index] or [(None, None)] * len(record["e"])
         race_row = {
-            "r": record["r"],
+            "r": record["r"].removeprefix(RACE_PREFIX),
             "m": record["m"],
             "d": record["d"],
             "u": int(record["started_at"].timestamp()),
@@ -560,12 +510,16 @@ def build_participant_payload(
         if assignment.seasons[index] is not None:
             race_row["s"] = assignment.seasons[index]
         if derived["race_tags"][index]:
-            race_row["t"] = derived["race_tags"][index]
+            race_row["t"] = [
+                ["badge", tag[1], badge_index[tag[2]]] if tag[0] == "badge" else tag
+                for tag in derived["race_tags"][index]
+            ]
         if derived["race_repeats"][index]:
-            race_row["b"] = derived["race_repeats"][index]
+            race_row["b"] = [
+                [player, badge_index[badge_id], count]
+                for player, badge_id, count in derived["race_repeats"][index]
+            ]
         races.append(race_row)
-
-    leaderboards = _leaderboards(races, players, modes, mode_index)
 
     generated = (generated_at or datetime.now(UTC)).astimezone(UTC)
     status_counts = {
@@ -576,7 +530,7 @@ def build_participant_payload(
 
     return {
         "schema_version": PARTICIPANT_SCHEMA_VERSION,
-        "generated_at": generated.isoformat().replace("+00:00", "Z"),
+        "generated_at": race_archive.format_timestamp(generated, seconds=False),
         "source_url": source_url,
         "timezone": {"label": timezone_label, "name": timezone_name},
         "modes": modes,
@@ -590,9 +544,8 @@ def build_participant_payload(
         "players": players,
         "avatar_changes": avatar_changes,
         "races": races,
-        "leaderboards": leaderboards,
         "badges": derived["badges"],
-        "records": derived["records"],
+        "records": _pack_records(derived["records"]),
         "facts": derived["facts"],
         # The coming featured racers, each with their current bio (see featured.published).
         "featured": featured.published(
@@ -602,14 +555,14 @@ def build_participant_payload(
         "seasons": season_ratings.published_seasons(
             assignment.seasons, [record["d"] for record in records], spans, ledgers
         ),
-        "season_names": season_names_module.published_names(season_names or {}),
+        "season_names": overrides.published_season_names(season_names or {}),
         "upcoming": upcoming,
         "preset_slots": {
             "counted_through": schedule_counted_through,
             "rows": [
                 [
                     row["season"],
-                    modes.index(row["mode"]) if row["mode"] in modes else None,
+                    mode_index.get(row["mode"]),
                     row["preset"],
                     row["scheduled_count"],
                     row["started_count"],

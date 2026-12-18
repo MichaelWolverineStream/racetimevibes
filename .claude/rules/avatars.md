@@ -5,6 +5,7 @@ paths:
   - "scripts/pokemon_images.py"
   - "assets/pokemon/**"
   - "site/avatars/**"
+  - "site/data/avatars-256.json"
   - "tests/test_avatar_mirror.py"
   - "tests/test_pokemon_avatars.py"
   - "tests/test_pokemon_images.py"

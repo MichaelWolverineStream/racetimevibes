@@ -42,8 +42,6 @@ const Inspect = (() => {
   const PRESET_MILESTONE_STEP = 100;
   const PRESET_RUN_MIN = 2;
   const MARGIN_EARLIER_RACES = 10;
-  const STATUS_DQ = 2;
-  const DAY_MS = 86400000;
   // The finish line: every timed finisher is an avatar, the places that earn a medal ringed in its colour.
   // Neighbours may overlap sideways by MARKER_OVERLAP of their combined half-widths, like a face pile, and are
   // stacked upward where they would overlap more. JS alone sizes the markers, so CSS holds no copy of these.
@@ -109,22 +107,8 @@ const Inspect = (() => {
   // Bumped by every render and by hide, so comments that arrive late never fill a page that moved on.
   let renderToken = 0;
 
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
   function playerLink(playerIndex) {
-    const player = participants.players[playerIndex];
-    const link = element("a", "racer-link", player.name);
-    link.href = playerHash(player.id, ALL_MODES);
-    return link;
+    return UI.racerLink(playerIndex);
   }
 
   // "42 s", "28:29" or "1:23:11": a gap reads as short as it can.
@@ -141,7 +125,7 @@ const Inspect = (() => {
 
   function signed(value) {
     const rounded = Math.round(value);
-    return rounded === 0 ? "±0" : `${rounded > 0 ? "+" : "−"}${Math.abs(rounded)}`;
+    return rounded === 0 ? "±0" : UI.signedPoints(rounded);
   }
 
   function presetName(race) {
@@ -149,7 +133,7 @@ const Inspect = (() => {
   }
 
   function daysBetween(fromIso, toIso) {
-    return Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / DAY_MS);
+    return Math.round(dayNumber(toIso) - dayNumber(fromIso));
   }
 
   // ---- What the page knows about the race ----
@@ -343,19 +327,29 @@ const Inspect = (() => {
     return stories;
   }
 
-  // a's decided outcomes against b in their races together before this one, oldest first; one preset only
-  // when presetIndex is given.
-  function pairHistory(a, b, raceIndex, presetIndex = undefined) {
-    return pairRecord(a, b)
-      .shared.filter((index) => index < raceIndex && (presetIndex === undefined || participants.races[index].p === presetIndex))
-      .map((index) => {
-        const race = participants.races[index];
-        return compareEntries(
-          race.e.find((entry) => entry[0] === a),
-          race.e.find((entry) => entry[0] === b),
-        );
-      })
-      .filter((outcome) => outcome !== 0);
+  // a's decided outcomes against b before this race, both overall and on `presetIndex`, in one pass.
+  function pairHistories(a, b, raceIndex, presetIndex) {
+    const all = [];
+    const preset = [];
+    const hasPreset = presetIndex !== null && presetIndex !== undefined;
+    pairRecord(a, b).shared.forEach((index) => {
+      if (index >= raceIndex) {
+        return;
+      }
+      const race = participants.races[index];
+      const outcome = compareEntries(
+        race.e.find((entry) => entry[0] === a),
+        race.e.find((entry) => entry[0] === b),
+      );
+      if (outcome === 0) {
+        return;
+      }
+      all.push(outcome);
+      if (hasPreset && race.p === presetIndex) {
+        preset.push(outcome);
+      }
+    });
+    return { all, preset };
   }
 
   // Rivalries that turned: a first win over someone, a long losing run ended, a first win on this preset.
@@ -368,7 +362,7 @@ const Inspect = (() => {
         if (loser.place === winner.place) {
           return;
         }
-        const history = pairHistory(winner.player, loser.player, raceIndex);
+        const { all: history, preset: there } = pairHistories(winner.player, loser.player, raceIndex, race.p);
         const wins = history.filter((outcome) => outcome > 0).length;
         const losses = history.length - wins;
         if (wins === 0 && losses >= RIVAL_MIN_LOSSES) {
@@ -386,7 +380,6 @@ const Inspect = (() => {
         if (race.p === null || race.p === undefined) {
           return;
         }
-        const there = pairHistory(winner.player, loser.player, raceIndex, race.p);
         const winsThere = there.filter((outcome) => outcome > 0).length;
         const lossesThere = there.length - winsThere;
         if (winsThere === 0 && lossesThere >= PRESET_RIVAL_MIN_LOSSES) {
@@ -450,18 +443,14 @@ const Inspect = (() => {
   // A time among the preset's fastest yet: the all-time top 10, else the season's top 3. A record holder's
   // time is told by its record tag instead.
   function timeStories(context) {
-    const { race, raceIndex, timed, preset } = context;
-    if (race.p === null || race.p === undefined) {
+    const { race, timed, preset, presetRaces } = context;
+    if (presetRaces.length < participants.preset_min_races) {
       return [];
     }
-    let presetRaces = 0;
     const allTime = [];
     const season = [];
-    participants.races.slice(0, raceIndex + 1).forEach((other) => {
-      if (other.p !== race.p) {
-        return;
-      }
-      presetRaces += 1;
+    presetRaces.forEach((index) => {
+      const other = participants.races[index];
       other.e.forEach((entry) => {
         if (isFinisher(entry) && entry[3] !== null) {
           allTime.push(entry[3]);
@@ -471,9 +460,6 @@ const Inspect = (() => {
         }
       });
     });
-    if (presetRaces < participants.preset_min_races) {
-      return [];
-    }
     const holders = new Set(tagsOf(race, ["record", "preset_record", "season_record"]).map((tag) => tag[1]));
     const rankAmong = (times, seconds) => 1 + times.filter((other) => other < seconds).length;
     const stories = [];
@@ -1008,8 +994,8 @@ const Inspect = (() => {
   }
 
   function outCount(context) {
-    const dnf = context.entries.filter((item) => !item.finished && item.status !== STATUS_DQ).length;
-    const dq = context.entries.filter((item) => item.status === STATUS_DQ).length;
+    const dnf = context.entries.filter((item) => !item.finished && item.status !== DQ_STATUS).length;
+    const dq = context.entries.filter((item) => item.status === DQ_STATUS).length;
     return [dnf ? `${dnf} DNF` : null, dq ? `${dq} DQ` : null].filter(Boolean).join(" · ");
   }
 
@@ -1232,11 +1218,7 @@ const Inspect = (() => {
     title.id = "race-comments-title";
     const list = element("div", "race-comments__list");
     section.append(title, list);
-    const pending = UI.comments();
-    if (!pending) {
-      return section;
-    }
-    pending.then((payload) => {
+    UI.comments().then((payload) => {
       if (token !== renderToken || !payload || !payload.races) {
         return;
       }
@@ -1254,7 +1236,7 @@ const Inspect = (() => {
         if (!text) {
           return;
         }
-        const placeText = item.finished ? ordinal(item.place) : item.status === STATUS_DQ ? "DQ" : "DNF";
+        const placeText = item.finished ? ordinal(item.place) : item.status === DQ_STATUS ? "DQ" : "DNF";
         const attribution = [{ text: player.name }, { text: placeText }];
         const pace = item.finished ? UI.chestPace(payload, race.r, player.id, item.seconds) : null;
         if (pace) {

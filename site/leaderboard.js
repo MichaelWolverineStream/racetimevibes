@@ -1,4 +1,4 @@
-const PARTICIPANT_SCHEMA_VERSION = 24;
+const PARTICIPANT_SCHEMA_VERSION = 25;
 // Must match BIO_MAX_LENGTH in scripts/featured.py, in code points as Python counts them.
 const FEATURED_BIO_MAX_LENGTH = 160;
 // Medal names, best first. Must match MEDALS in scripts/highlights.py and the .medal-count--* and .rank-badge--* classes in styles.css.
@@ -96,246 +96,134 @@ function validateParticipants(data) {
     !Array.isArray(data.players) ||
     !Array.isArray(data.races) ||
     !Array.isArray(data.modes) ||
-    !Array.isArray(data.leaderboards) ||
-    !Array.isArray(data.presets)
+    !Array.isArray(data.presets) ||
+    !Array.isArray(data.badges) ||
+    !Array.isArray(data.seasons) ||
+    !Array.isArray(data.upcoming) ||
+    !Array.isArray(data.avatar_changes) ||
+    !Array.isArray(data.featured) ||
+    !data.players.length ||
+    !data.races.length ||
+    !validMedalTiers(data.medal_tiers) ||
+    !data.records ||
+    typeof data.records !== "object" ||
+    !data.season_names ||
+    typeof data.season_names !== "object" ||
+    !data.preset_slots ||
+    !Array.isArray(data.preset_slots.rows)
   ) {
     throw new Error("Racer data is missing required collections.");
   }
-  if (!data.players.length || !data.races.length) {
-    throw new Error("Racer data is empty.");
+}
+
+function hydrateStreakBoards(boards) {
+  const result = {};
+  for (const [kind, rows] of Object.entries(boards)) {
+    result[kind] = { best: rows };
   }
-  if (!validMedalTiers(data.medal_tiers)) {
-    throw new Error("Racer data contains an invalid medal rule.");
-  }
-  // A badge's item_kind names the list its badge_items index into.
-  const itemListLengths = { mode: data.modes.length, preset: data.presets.length };
-  if (
-    !Array.isArray(data.badges) ||
-    !data.badges.every((badge) => (
-      ["id", "label", "image", "still"].every((key) => typeof badge[key] === "string") &&
-      typeof badge.repeatable === "boolean" &&
-      (badge.item_kind === null || Object.hasOwn(itemListLengths, badge.item_kind))
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid badge definition.");
-  }
-  const repeatableBadges = new Set(data.badges.filter((badge) => badge.repeatable).map((badge) => badge.id));
-  const itemKinds = new Map(data.badges.filter((badge) => badge.item_kind !== null).map((badge) => [badge.id, badge.item_kind]));
-  if (
-    !Array.isArray(data.seasons) ||
-    !data.seasons.every((season, index) => (
-      season !== null &&
-      typeof season === "object" &&
-      Number.isInteger(season.n) &&
-      (index === 0 || season.n > data.seasons[index - 1].n) &&
-      typeof season.first === "string" &&
-      typeof season.last === "string" &&
-      typeof season.ended === "boolean"
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid season.");
-  }
-  const seasonNumbers = new Set(data.seasons.map((season) => season.n));
-  const isText = (value) => typeof value === "string" && value !== "";
-  const names = data.season_names;
-  if (
-    names === null ||
-    typeof names !== "object" ||
-    Array.isArray(names) ||
-    !Object.entries(names).every(([key, name]) => (
-      Number.isInteger(Number(key)) &&
-      Number(key) > 0 &&
-      String(Number(key)) === key &&
-      name !== null &&
-      typeof name === "object" &&
-      ((name.kind === "retro" && isText(name.text) && isText(name.full)) ||
-        (name.kind === "champion" && isText(name.text)))
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid season name.");
-  }
-  if (
-    !Array.isArray(data.upcoming) ||
-    !data.upcoming.every((row) => (
-      Array.isArray(row) &&
-      row.length === 4 &&
-      Number.isInteger(row[0]) &&
-      isText(row[1]) &&
-      (row[2] === null || (Number.isInteger(row[2]) && row[2] >= 0 && row[2] < data.modes.length)) &&
-      (row[3] === null || Number.isInteger(row[3]))
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid upcoming race.");
-  }
-  data.players.forEach((player) => {
-    if (player.rating !== null && typeof player.rating !== "number") {
-      throw new Error("Racer data contains an invalid rating.");
+  return result;
+}
+
+function mapBadgeKeys(source, badgeIds) {
+  const result = {};
+  if (source) {
+    for (const [indexKey, value] of Object.entries(source)) {
+      result[badgeIds[Number(indexKey)]] = value;
     }
-    if (typeof player.rating === "number" && (typeof player.mu !== "number" || typeof player.sigma !== "number")) {
-      throw new Error("Racer data contains an invalid rating.");
-    }
-    const modeRatings = player.mode_ratings;
-    if (modeRatings === null || typeof modeRatings !== "object" || Array.isArray(modeRatings)) {
-      throw new Error("Racer data contains an invalid mode rating.");
-    }
-    Object.entries(modeRatings).forEach(([modeIndex, rating]) => {
-      const index = Number(modeIndex);
-      if (
-        !Number.isInteger(index) ||
-        String(index) !== modeIndex ||
-        index < 0 ||
-        index >= data.modes.length ||
-        rating === null ||
-        typeof rating !== "object" ||
-        !Number.isInteger(rating.rating) ||
-        !Number.isInteger(rating.finishes)
-      ) {
-        throw new Error("Racer data contains an invalid mode rating.");
-      }
-    });
-    // Present only for a racer with a badge given by hand that has a note: {badge id: note}.
-    const notes = player.badge_notes;
-    if (
-      notes !== undefined &&
-      (notes === null || typeof notes !== "object" || Array.isArray(notes) || !Object.values(notes).every(isText))
-    ) {
-      throw new Error("Racer data contains an invalid badge note.");
-    }
-    // {badge id: times earned}, for exactly the repeatable badges the racer holds.
-    const counts = player.badge_counts;
-    if (
-      counts === null ||
-      typeof counts !== "object" ||
-      Array.isArray(counts) ||
-      !Object.entries(counts).every(([badgeId, count]) => (
-        repeatableBadges.has(badgeId) && player.badges[badgeId] !== undefined && Number.isInteger(count) && count >= 1
-      )) ||
-      !Object.keys(player.badges).every((badgeId) => !repeatableBadges.has(badgeId) || Object.hasOwn(counts, badgeId))
-    ) {
-      throw new Error("Racer data contains an invalid badge count.");
-    }
-    // {badge id: mode or preset indexes}, for badges with an item_kind, held or not, when not empty.
-    const items = player.badge_items;
-    if (
-      items === null ||
-      typeof items !== "object" ||
-      Array.isArray(items) ||
-      !Object.entries(items).every(([badgeId, indexes]) => {
-        const length = itemListLengths[itemKinds.get(badgeId)];
-        return (
-          length !== undefined &&
-          Array.isArray(indexes) &&
-          indexes.length > 0 &&
-          indexes.every((index) => Number.isInteger(index) && index >= 0 && index < length)
-        );
-      })
-    ) {
-      throw new Error("Racer data contains an invalid badge item list.");
-    }
-  });
-  data.races.forEach((race) => {
-    if (
-      !Array.isArray(race.e) ||
-      !(race.p === null || (Number.isInteger(race.p) && race.p >= 0 && race.p < data.presets.length)) ||
-      (race.t !== undefined && !Array.isArray(race.t)) ||
-      !Number.isInteger(race.m) ||
-      race.m < 0 ||
-      race.m >= data.modes.length ||
-      !Number.isInteger(race.u) ||
-      race.u <= 0 ||
-      !(race.s === undefined || (Number.isInteger(race.s) && seasonNumbers.has(race.s)))
-    ) {
-      throw new Error("Racer data contains an invalid race record.");
-    }
-    race.e.forEach((entry) => {
-      if (!Array.isArray(entry) || entry.length < 8 || !Number.isInteger(entry[0]) || entry[0] < 0 || entry[0] >= data.players.length) {
-        throw new Error("Racer data contains an out-of-range player index.");
-      }
-      if (typeof entry[5] !== "number") {
-        throw new Error("Racer data contains an invalid mode rating after a race.");
-      }
-      const noSeasonRatings = entry[6] === null && entry[7] === null;
-      if (race.s === undefined ? !noSeasonRatings : !Number.isInteger(entry[6]) || !Number.isInteger(entry[7])) {
-        throw new Error("Racer data contains an invalid season rating after a race.");
-      }
-    });
-  });
-  // preset_slots rows: [season, mode, preset, scheduled, started]; see scripts/participant_stats.py.
-  // A row's season need not be in `seasons`, which lists only seasons with a race: a new season's first
-  // slots can be cancelled before anyone races in it. Such rows count under All time only.
-  if (
-    data.preset_slots === null ||
-    typeof data.preset_slots !== "object" ||
-    !(data.preset_slots.counted_through === null || typeof data.preset_slots.counted_through === "string") ||
-    !Array.isArray(data.preset_slots.rows) ||
-    !data.preset_slots.rows.every((row) => (
-      Array.isArray(row) &&
-      row.length === 5 &&
-      (row[0] === null || (Number.isInteger(row[0]) && row[0] > 0)) &&
-      (row[1] === null || (Number.isInteger(row[1]) && row[1] >= 0 && row[1] < data.modes.length)) &&
-      (row[2] === null || typeof row[2] === "string") &&
-      Number.isInteger(row[3]) &&
-      row[3] >= 0 &&
-      Number.isInteger(row[4]) &&
-      row[4] >= 0 &&
-      row[4] <= row[3]
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid preset slot.");
   }
-  const modes = data.leaderboards.map((board) => board.mode);
-  if (modes[0] !== ALL_MODES) {
-    throw new Error("Racer data is missing the combined leaderboard.");
-  }
-  if (
-    !Array.isArray(data.avatar_changes) ||
-    !data.avatar_changes.every((change) => (
-      Array.isArray(change) &&
-      Number.isInteger(change[0]) &&
-      change[0] >= 0 &&
-      change[0] < data.players.length &&
-      typeof change[1] === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(change[1])
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid avatar change.");
-  }
-  // featured: [date, player, race, tag, bio], the tag naming the player; see scripts/featured.py.
-  if (
-    !Array.isArray(data.featured) ||
-    !data.featured.every((pick) => (
-      Array.isArray(pick) &&
-      typeof pick[0] === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(pick[0]) &&
-      Number.isInteger(pick[1]) &&
-      pick[1] >= 0 &&
-      pick[1] < data.players.length &&
-      Number.isInteger(pick[2]) &&
-      pick[2] >= 0 &&
-      pick[2] < data.races.length &&
-      Number.isInteger(pick[3]) &&
-      Array.isArray(data.races[pick[2]].t) &&
-      Array.isArray(data.races[pick[2]].t[pick[3]]) &&
-      data.races[pick[2]].t[pick[3]][1] === pick[1] &&
-      (pick[4] === null || (typeof pick[4] === "string" && Array.from(pick[4]).length <= FEATURED_BIO_MAX_LENGTH))
-    ))
-  ) {
-    throw new Error("Racer data contains an invalid featured racer.");
-  }
+  return result;
 }
 
 function buildIndexes(data) {
+  const badgeIds = data.badges.map((badge) => badge.id);
+  const repeatable = new Set(data.badges.filter((badge) => badge.repeatable).map((badge) => badge.id));
+  data.badges.forEach((badge) => {
+    badge.still = badge.still ?? badge.image;
+  });
+
+  data.records.streaks = hydrateStreakBoards(data.records.streaks);
+  Object.values(data.records.seasons || {}).forEach((board) => {
+    board.streaks = hydrateStreakBoards(board.streaks);
+  });
+
+  data.players.forEach((player) => {
+    player.badges = {};
+    player.badge_counts = {};
+    player.mode_ratings = {};
+    player.progress = mapBadgeKeys(player.progress, badgeIds);
+    player.badge_items = mapBadgeKeys(player.badge_items, badgeIds);
+    if (player.badge_notes) {
+      player.badge_notes = mapBadgeKeys(player.badge_notes, badgeIds);
+    }
+    const rawStreaks = player.streaks || {};
+    player.streaks = {
+      daily: { current: rawStreaks.daily ?? null },
+      win: { current: rawStreaks.win ?? null },
+      podium: { current: rawStreaks.podium ?? null },
+      finish: { current: rawStreaks.finish ?? null },
+    };
+    if (!player.claim) {
+      player.claim = null;
+    } else if (player.claim[0] === "badge" && Number.isInteger(player.claim[1])) {
+      player.claim = ["badge", badgeIds[player.claim[1]], player.claim[2]];
+    }
+  });
+
   playerIndexById = new Map(data.players.map((player, index) => [player.id, index]));
   raceIndexesByPlayer = data.players.map(() => []);
   raceIndexBySlug = new Map();
   data.races.forEach((race, raceIndex) => {
-    race.e.forEach((entry) => raceIndexesByPlayer[entry[0]].push(raceIndex));
+    if (!race.r.includes("/")) {
+      race.r = `${RACE_PREFIX}${race.r}`;
+    }
     raceIndexBySlug.set(raceSlug(race), raceIndex);
+    const modeKey = String(race.m);
+    race.e.forEach((entry) => {
+      const playerIndex = entry[0];
+      raceIndexesByPlayer[playerIndex].push(raceIndex);
+      const modeRatings = data.players[playerIndex].mode_ratings;
+      let mr = modeRatings[modeKey];
+      if (!mr) {
+        mr = { rating: entry[5], finishes: 0 };
+        modeRatings[modeKey] = mr;
+      } else {
+        mr.rating = entry[5];
+      }
+      if (isFinisher(entry)) {
+        mr.finishes += 1;
+      }
+    });
+    if (race.t) {
+      race.t.forEach((tag) => {
+        if (tag[0] === "first_win") {
+          data.players[tag[1]].badges.first_blood = raceIndex;
+        } else if (tag[0] === "badge") {
+          if (Number.isInteger(tag[2])) {
+            tag[2] = badgeIds[tag[2]];
+          }
+          const player = data.players[tag[1]];
+          player.badges[tag[2]] = raceIndex;
+          if (repeatable.has(tag[2])) {
+            player.badge_counts[tag[2]] = 1;
+          }
+        }
+      });
+    }
+    if (race.b) {
+      race.b.forEach((repeat) => {
+        if (Number.isInteger(repeat[1])) {
+          repeat[1] = badgeIds[repeat[1]];
+        }
+        data.players[repeat[0]].badge_counts[repeat[1]] = repeat[2];
+      });
+    }
   });
   badgeHolderCounts = new Map();
   data.players.forEach((player) => {
     Object.keys(player.badges).forEach((badgeId) => badgeHolderCounts.set(badgeId, (badgeHolderCounts.get(badgeId) ?? 0) + 1));
   });
+  // Hydrate the combined all-time board for share-card.js and racer-extras.js without shipping it in JSON.
+  data.leaderboards = [{ mode: ALL_MODES, rows: computeBoardRows(null, null) }];
 }
 
 function modeIndexFor(modeId) {
@@ -447,6 +335,7 @@ function computeBoardRows(modeIndex, season) {
   return [...totals.values()]
     .map(({ times, ...row }) => ({
       ...row,
+      podiums: row.diamond + row.gold + row.silver + row.bronze,
       median_seconds: times.length ? median(times) : null,
     }))
     .sort(
@@ -1123,11 +1012,9 @@ function leaderboardColumns() {
       render: (cell, row, rowIndex) => {
         const delta = showRankMovement ? ratingRankDeltas(leaderboardState.mode, season).get(row.p) : undefined;
         appendRacerLink(cell, row.player, leaderboardState.mode, rowIndex + 1, delta, season);
-        if (typeof UI !== "undefined") {
-          const star = UI.followStar(row.p);
-          star.classList.add("follow-star--row");
-          cell.appendChild(star);
-        }
+        const star = UI.followStar(row.p);
+        star.classList.add("follow-star--row");
+        cell.appendChild(star);
       },
     },
     {
@@ -1240,16 +1127,9 @@ function leaderboardRows(modeId, season) {
 
 function buildLeaderboardRows(modeId, season) {
   const modeIndex = modeIndexFor(modeId);
-  let boardRows;
-  if (season !== null) {
-    boardRows = computeBoardRows(modeIndex, season);
-  } else {
-    const board = participants.leaderboards.find((item) => item.mode === modeId);
-    if (!board) {
-      return [];
-    }
-    boardRows = board.rows;
-  }
+  const boardRows = season === null && modeId === ALL_MODES
+    ? participants.leaderboards[0].rows
+    : computeBoardRows(modeIndex, season);
   const records = recordsForMode(modeId, season);
   const rows = boardRows.map((row) => {
     const record = records[row.p];
@@ -1367,20 +1247,8 @@ function emptyLeaderboardText(hasRaces) {
 function bindSeasonControl() {
   const control = document.querySelector("#leaderboard-season-control");
   const select = document.querySelector("#leaderboard-season");
-  const options = [...participants.seasons].reverse().map((season) => {
-    const option = document.createElement("option");
-    option.value = String(season.n);
-    option.textContent = seasonLabel(season.n);
-    return option;
-  });
-  const all = document.createElement("option");
-  all.value = SEASON_ALL_VALUE;
-  all.textContent = "All seasons";
-  select.replaceChildren(...options, all);
+  UI.bindSeasonSelect(select, leaderboardState.season, selectLeaderboardSeason, { allLabel: "All seasons" });
   control.hidden = participants.seasons.length === 0;
-  select.addEventListener("change", () => {
-    selectLeaderboardSeason(select.value === SEASON_ALL_VALUE ? null : Number(select.value));
-  });
 }
 
 // Shows one season (null: all seasons) on the leaderboard with the default sort; the caller handles scrolling and focus.
@@ -1600,23 +1468,17 @@ function runFeature(name, run) {
 
 // The extras cover every mode, so they only redraw for a different racer.
 function renderRacerExtras(playerIndex) {
-  if (typeof RacerExtras !== "undefined") {
-    runFeature("RacerExtras.render", () => RacerExtras.render(playerIndex));
-  }
+  runFeature("RacerExtras.render", () => RacerExtras.render(playerIndex));
 }
 
 // The racer's Latest results cover every mode, so the list only redraws for a different racer.
 function renderRacerResults(playerIndex) {
-  if (typeof Feed !== "undefined") {
-    runFeature("Feed.racerResults", () => Feed.racerResults(playerIndex));
-  }
+  runFeature("Feed.racerResults", () => Feed.racerResults(playerIndex));
 }
 
 // The rating chart follows the racer page's mode picker, so it redraws for a different mode too.
 function renderRacerRating(playerIndex) {
-  if (typeof RacerExtras !== "undefined") {
-    runFeature("RacerExtras.renderRating", () => RacerExtras.renderRating(playerIndex, playerState.mode));
-  }
+  runFeature("RacerExtras.renderRating", () => RacerExtras.renderRating(playerIndex, playerState.mode));
 }
 
 // origin is the view this history entry was reached from (entryOrigin).
@@ -1679,9 +1541,7 @@ function showFaceOff(playerIndexA, playerIndexB, isInitial, origin) {
   document.querySelector(".section-nav__faceoff").setAttribute("aria-current", "page");
   const names = [playerIndexA, playerIndexB].filter((index) => index !== null).map((index) => participants.players[index].name);
   document.title = names.length === 2 ? `${names[0]} vs ${names[1]} · Face Off · ${BASE_TITLE}` : `Face Off · ${BASE_TITLE}`;
-  if (typeof FaceOff !== "undefined") {
-    runFeature("FaceOff.show", () => FaceOff.show(playerIndexA, playerIndexB));
-  }
+  runFeature("FaceOff.show", () => FaceOff.show(playerIndexA, playerIndexB));
   // A new pair picked on the page keeps focus in its picker and the page where it is.
   if (!isInitial && !wasFaceOff) {
     focusHeading("#faceoff-title");
@@ -1696,9 +1556,7 @@ function leaveFaceOff() {
   document.body.classList.remove("viewing-faceoff");
   document.querySelector("#faceoff-view").hidden = true;
   document.querySelector(".section-nav__faceoff").removeAttribute("aria-current");
-  if (typeof FaceOff !== "undefined") {
-    runFeature("FaceOff.hide", () => FaceOff.hide());
-  }
+  runFeature("FaceOff.hide", () => FaceOff.hide());
 }
 
 // A race on a page of its own (Inspect race). origin is the view this history entry was reached from
@@ -1719,7 +1577,7 @@ function showRace(raceIndex, isInitial, origin) {
   const preset = race.p === null || race.p === undefined ? modeLabel(participants.modes[race.m]) : participants.presets[race.p].n;
   // The date is the viewer's, as the page's own heading shows it.
   document.title = `${preset} \u00B7 ${formatRaceDate(viewerDateHour(race.u).date)} \u00B7 ${BASE_TITLE}`;
-  if (!wasSameRace && typeof Inspect !== "undefined") {
+  if (!wasSameRace) {
     runFeature("Inspect.render", () => Inspect.render(raceIndex));
   }
   if (!isInitial && !wasSameRace) {
@@ -1732,9 +1590,7 @@ function showRace(raceIndex, isInitial, origin) {
 function leaveRace() {
   document.body.classList.remove("viewing-race");
   document.querySelector("#race-view").hidden = true;
-  if (typeof Inspect !== "undefined") {
-    runFeature("Inspect.hide", () => Inspect.hide());
-  }
+  runFeature("Inspect.hide", () => Inspect.hide());
 }
 
 // toTop is the masthead's mark (openBoard): the top of the page from any view, with focus left on the mark.
@@ -1898,7 +1754,7 @@ function openBoard(event, { toTop }) {
 function renderNavMe() {
   const link = document.querySelector("#nav-me");
   const index = meIndex();
-  if (index === null || typeof UI === "undefined") {
+  if (index === null) {
     link.hidden = true;
     link.replaceChildren();
     link.removeAttribute("href");
@@ -1915,7 +1771,7 @@ function renderNavMe() {
 function renderJumpToMe() {
   const button = document.querySelector("#leaderboard-me");
   const index = meIndex();
-  if (index === null || typeof UI === "undefined") {
+  if (index === null) {
     button.hidden = true;
     button.replaceChildren();
     return;
@@ -1938,7 +1794,7 @@ function jumpToMe() {
     UI.dialogBox(message);
     return;
   }
-  const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  const behavior = prefersReducedMotion() ? "auto" : "smooth";
   const headHeight = container.querySelector("thead").offsetHeight;
   const rowBox = row.getBoundingClientRect();
   const rowTop = rowBox.top - (container.getBoundingClientRect().top + container.clientTop) + container.scrollTop;
@@ -2029,27 +1885,13 @@ async function loadParticipants() {
     // Until the data loads, the mark is a plain link to the page, which reloads it.
     document.querySelector("#home-link").addEventListener("click", (event) => openBoard(event, { toTop: true }));
     bindBackLinks();
-    if (typeof TopRated !== "undefined") {
-      runFeature("TopRated.init", () => TopRated.init());
-    }
-    if (typeof Upcoming !== "undefined") {
-      runFeature("Upcoming.init", () => Upcoming.init());
-    }
-    if (typeof Feed !== "undefined") {
-      runFeature("Feed.init", () => Feed.init());
-    }
-    if (typeof Presets !== "undefined") {
-      runFeature("Presets.init", () => Presets.init());
-    }
-    if (typeof PoolRoom !== "undefined") {
-      runFeature("PoolRoom.init", () => PoolRoom.init());
-    }
-    if (typeof Records !== "undefined") {
-      runFeature("Records.init", () => Records.init());
-    }
-    if (typeof EasterEggs !== "undefined") {
-      runFeature("EasterEggs.init", () => EasterEggs.init());
-    }
+    runFeature("TopRated.init", () => TopRated.init());
+    runFeature("Upcoming.init", () => Upcoming.init());
+    runFeature("Feed.init", () => Feed.init());
+    runFeature("Presets.init", () => Presets.init());
+    runFeature("PoolRoom.init", () => PoolRoom.init());
+    runFeature("Records.init", () => Records.init());
+    runFeature("EasterEggs.init", () => EasterEggs.init());
   } catch (error) {
     console.error(error);
     status.classList.add("load-status--error");

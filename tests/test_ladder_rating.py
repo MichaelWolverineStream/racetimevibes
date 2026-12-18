@@ -1,15 +1,16 @@
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from scripts import ladder_rating
+from scripts import ladder_rating, race_archive
+from tests import fixtures
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DONE, DNF = 0, 1
 
 # One update from these (mu, sigma) pre-states, listed in finishing order, by openskill 6.2.0's
-# BradleyTerryFull with beta 12, kappa 1e-4 and tau 0: (mu, sigma^2) after the race. Generated
-# outside the repository; the same values come from tests/analyses/test_rating_lab.py's golden races.
+# BradleyTerryFull with beta 12, kappa 1e-4 and tau 0: (mu, sigma^2) after the race.
 GOLDEN_RACES = [
     [(25.0, 8.0), (25.0, 8.0)],
     [(31.5, 5.2), (40.0, 4.5), (18.0, 7.9)],
@@ -331,16 +332,23 @@ class SeasonRatingTests(unittest.TestCase):
 class CommittedArchiveRatingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.records, cls.player_count, cls.scores = ladder_rating._backtest_records(
-            REPO_ROOT / "archive"
-        )
+        envelopes = fixtures.committed_races()
+        with mock.patch.object(race_archive, "load_races", lambda _dir=None: envelopes):
+            cls.records, cls.player_count, cls.scores = ladder_rating._backtest_records(
+                REPO_ROOT / "archive"
+            )
         cls.result = ladder_rating.rate(cls.records, cls.player_count)
         cls.mode_result = ladder_rating.rate_by_mode(cls.records, cls.player_count)
-        cls.report = ladder_rating.backtest(REPO_ROOT / "archive")
+        cls.winners, cls.winners_lost_points, _ = ladder_rating._points_behaviour(
+            cls.records, cls.result
+        )
+        cls.mode_winners, cls.mode_winners_lost_points, _ = ladder_rating._points_behaviour(
+            cls.records, cls.mode_result
+        )
 
     def test_no_winner_ever_loses_points(self):
-        self.assertGreater(self.report.winners, 3000)
-        self.assertEqual(self.report.winners_lost_points, 0)
+        self.assertGreater(self.winners, 3000)
+        self.assertEqual(self.winners_lost_points, 0)
         for race, pre, post in zip(self.records, self.result.pre, self.result.post):
             for (_player, place, status, _seconds), before, after in zip(race["e"], pre, post):
                 if place == 1 and status == DONE:
@@ -349,8 +357,8 @@ class CommittedArchiveRatingTests(unittest.TestCase):
                     )
 
     def test_no_winner_ever_loses_mode_points(self):
-        self.assertEqual(self.report.mode_winners, self.report.winners)
-        self.assertEqual(self.report.mode_winners_lost_points, 0)
+        self.assertEqual(self.mode_winners, self.winners)
+        self.assertEqual(self.mode_winners_lost_points, 0)
         result = self.mode_result
         for race, pre, post in zip(self.records, result.pre, result.post):
             for (_player, place, status, _seconds), before, after in zip(race["e"], pre, post):

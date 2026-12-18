@@ -2,7 +2,7 @@
 
 A static dashboard built from the public racetime.gg archive, from 2025-04-20, for the `alttpr-ladder` category. Beyond the schedule analytics it tracks racers: a ladder rating, overall, per mode and per season, personal bests, streaks, badges, records, and a feed of the latest results.
 
-The dashboard is published at <https://michaelwolverinestream.github.io/racetimevibes/>.
+The dashboard is published at <https://climbers.alttpr.racing/>.
 
 - **Ratings:** an in-house ladder rating from placement alone, overall, per mode and per season, with win chances between any two racers.
 - **Racers:** a leaderboard, racer pages, head-to-head records, player cards and followed racers.
@@ -25,7 +25,7 @@ python3 scripts/race_archive.py       # sync new races from racetime.gg into arc
 python3 scripts/schedule_archive.py   # mirror the alttpr.racing ladder schedule into archive/ (network); the build needs it
 python3 scripts/racer_bios.py         # optional: mirror racers' profile bios into archive/ (network)
 python3 scripts/build_stats.py        # build site/data/*.json from archive/ (offline)
-python3 scripts/avatar_mirror.py      # mirror the avatars participants.json names into site/avatars/, as WebP (network)
+python3 scripts/avatar_mirror.py      # mirror the avatars participants.json names into site/avatars/ and site/data/avatars-256.json (network)
 python3 scripts/version_assets.py     # restamp the asset URLs after editing site/
 python3 -m unittest discover -s tests
 python3 -m http.server 8000 -d site   # preview at http://localhost:8000; the page needs HTTP, not file://
@@ -34,8 +34,8 @@ python3 -m http.server 8000 -d site   # preview at http://localhost:8000; the pa
 Tests:
 
 ```bash
-python3 -m unittest discover -s tests             # production suite, about ten seconds; gates every deploy
-python3 -m unittest discover -s tests/analyses    # analysis suite, about a minute
+python3 -m unittest discover -s tests             # production suite, about five seconds; gates every deploy
+python3 -m unittest discover -s tests/analyses    # analysis suite, about ten seconds
 ```
 
 How to write a test, and which suite it belongs to, is in [docs/testing.md](docs/testing.md).
@@ -57,7 +57,7 @@ season-ratings/   One ledger per locked season, written once by the bot; never d
 assets/pokemon/   Pokémon sprites and pokedex.json; never deployed
 site/             The page: HTML, CSS, JS, generated data in site/data/ and mirrored avatars in site/avatars/
 docs/             Developer documentation, listed under Documentation
-.github/          Workflows: test and deploy, analysis tests, scheduled data and bio refresh
+.github/          Workflows: test and deploy, scheduled data and bio refresh
 .claude/          Agent rules and skills, beside CLAUDE.md
 schedule-plan.json  Season, bands, composition and events for the schedule planner
 ```
@@ -103,11 +103,11 @@ Uncertainty shrinks with every race but never below $\sigma_{floor}$. The floor 
 | $\kappa$ | 1e-4 | smallest share of its variance a racer keeps after a race |
 | $\mu_0$ | 25 | a newcomer's starting skill |
 
-$\beta$, $\sigma_0$ and $\alpha$ were picked by `scripts/rating_lab.py` from races before 2026-01-01 only, among the settings that move a veteran's points at least as much as $\beta = 12$, $\sigma_0 = 8$ without damping do, and then compared with four other algorithms on 2026 races, once (see [Rating comparison](docs/analyses.md#rating-comparison)). The floor was not tuned for accuracy: it was set to 4 by choice, for a "livelier" ladder. A calmer floor predicts a little better but feels stuck. 2026 races were never used for tuning, so the comparison is out of sample.
+$\beta$, $\sigma_0$ and $\alpha$ were picked offline from races before 2026-01-01 only, among the settings that move a veteran's points at least as much as $\beta = 12$, $\sigma_0 = 8$ without damping do, and then validated out of sample on 2026 races (evaluated with `python3 scripts/ladder_rating.py --backtest`). The floor was not tuned for accuracy: it was set to 4 by choice, for a "livelier" ladder. A calmer floor predicts a little better but feels stuck. 2026 races were never used for tuning, so the comparison is out of sample.
 
 ### Points
 
-The displayed points are $1000 + s \cdot (\mu - k\sigma)$, the "conservative rating" idea from TrueSkill and Xbox levels. With $k = \mu_0 / \sigma_0 \approx 2.083$ a newcomer shows exactly 1000, and as $\sigma$ shrinks the points climb toward $\mu$. The scale $s = 400 / (\ln 10 \cdot \sqrt{2\sigma_{floor}^2 + 2\beta^2}) \approx 13.73$ makes 400 points about 10:1 odds between established racers, as in Elo. The pipeline publishes each racer's points, $\mu$ and $\sigma$ (4 decimal places), overall and in each mode they have raced, and every race entry's points after that race: overall, in the race's mode, and, for a race in a season, in the season and in the season's mode (see [Season ratings](#season-ratings)). The season points are null for a race outside every season.
+The displayed points are $1000 + s \cdot (\mu - k\sigma)$, the "conservative rating" idea from TrueSkill and Xbox levels. With $k = \mu_0 / \sigma_0 \approx 2.083$ a newcomer shows exactly 1000, and as $\sigma$ shrinks the points climb toward $\mu$. The scale $s = 400 / (\ln 10 \cdot \sqrt{2\sigma_{floor}^2 + 2\beta^2}) \approx 13.73$ makes 400 points about 10:1 odds between established racers, as in Elo. The pipeline publishes each racer's overall points, $\mu$, $\sigma$ (4 decimal places) and finishes, and every race entry's points after that race: overall, in the race's mode, and, for a race in a season, in the season and in the season's mode (see [Season ratings](#season-ratings)). The browser derives mode and season standings from those entries; season points are null for a race outside every season.
 
 ### The guarantee
 
@@ -158,8 +158,8 @@ A **season** is one run of the ladder, as the alttpr.racing schedule numbers the
   - A Pokémon avatar's name is `pokemon-` plus a sprite file name, `pokemon-<pokédex number>[-<variant>].png`, for example `pokemon-201-b.png`. It reveals only which Pokémon the racer has, which comes from their public bio or from a random pick. A bio itself is published only as `featured` describes below.
   - `avatar_changes` adds, for racers whose avatar changed while the archive was watching, the Eastern Time date the archive first saw the change (see [Avatar changes](docs/avatars.md#avatar-changes)). It reveals nothing about the old avatar, which is neither named nor mirrored, and nothing from the bio beyond the date the favourite Pokémon changed.
   - `featured` lists the coming days' [featured racers](docs/highlights.md#featured-racer), at most 16 at a time, and each one's current bio. A later day's pick can still change as races arrive, so a racer can be listed, bio included, and then replaced before their day. Each bio is the one their public racetime.gg profile shows, or `null`. Whitespace runs become single spaces, and a bio over 160 characters is cut to fit with "…", at its last word break if that keeps at least half of it. No other racer's bio is published, and never an earlier bio or when a bio was seen or changed.
-- **`comments.json`** publishes the raw post-race comments of included races, stripped and capped at 500 characters, keyed by race name and user ID, each with the chest count parsed from it, or `null`.
-- **`site/avatars/`** holds exactly the files `participants.json` names, each racetime.gg one with its `-256` copy (`3f9ac01d2e7b8a64-256.webp`), as valid images only. The page serves avatars from there, so a viewer's browser never contacts racetime.gg for them.
+- **`comments.json`** publishes the raw post-race comments of included races, stripped and capped at 500 characters, keyed by race slug and user-table index, each with the chest count parsed from it when present.
+- **`site/avatars/`** holds the files `participants.json` names, plus a `-256` copy (`3f9ac01d2e7b8a64-256.webp`) for each racetime.gg avatar whose 256 px conversion differs from its 128 px file, as valid images only; `site/data/avatars-256.json` lists the avatar file names that have a `-256` copy. The page serves avatars from there, so a viewer's browser never contacts racetime.gg for them.
   - A racetime.gg avatar is a WebP conversion of the upload with every embedded profile but the colour profile removed, so no EXIF or XMP is published.
   - A Pokémon avatar is a copy of its sprite.
   - A replaced or removed avatar leaves `site/avatars/` but stays in the repository's git history.
@@ -186,7 +186,7 @@ A **season** is one run of the ladder, as the alttpr.racing schedule numbers the
 | [docs/avatars.md](docs/avatars.md) | The avatar mirror, Pokémon avatars, sprites and avatar changes | Changing an avatar script or `assets/pokemon/` |
 | [docs/dashboard.md](docs/dashboard.md) | What the page shows and does, section by section | Changing `site/` |
 | [docs/operations.md](docs/operations.md) | The refresh steps and options, asset versioning, tests, workflows and the bot | Running the pipeline by hand or changing a workflow |
-| [docs/analyses.md](docs/analyses.md) | Mode overlap, schedule proposals, the schedule strategy comparison and the rating comparison | Changing a standalone analysis or `schedule-plan.json` |
+| [docs/analyses.md](docs/analyses.md) | Race schedule proposals (`schedule_planner.py`) | Changing `schedule_planner.py` or `schedule-plan.json` |
 | [docs/testing.md](docs/testing.md) | Test tiers, where a new test goes, rules for every test, time budgets | Adding, moving, merging or deleting a test |
 | [.claude/skills/badges/SKILL.md](.claude/skills/badges/SKILL.md) | The checklist to add, remove or change a badge | Touching a badge |
 | [CLAUDE.md](CLAUDE.md) | The rules for coding agents, with area rules in `.claude/rules/` | Working with an agent |

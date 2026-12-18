@@ -129,10 +129,10 @@ class SyncTests(ScheduleTestCase):
             self.assertEqual(self.files(), [])
 
     def test_invalid_json_raises_and_writes_nothing(self):
-        def get_bytes(url, label, accept, limit=None):
+        def get_bytes(url, label, accept, limit=None, *, allow_404=False):
             return b"<html>not json</html>"
 
-        with patch.object(race_archive, "_get_bytes", get_bytes):
+        with patch.object(race_archive, "get_bytes", get_bytes):
             with self.assertRaises(race_archive.ArchiveError):
                 schedule_archive.fetch_season(1)
             with self.assertRaises(race_archive.ArchiveError):
@@ -146,29 +146,25 @@ class FetchSeasonTests(unittest.TestCase):
         self.addCleanup(error.close)
         return error
 
-    def failing_get(self, code):
-        def get_bytes(url, label, accept, limit=None):
-            raise race_archive.ArchiveError(f"{label} failed") from self.http_error(code)
-
-        return get_bytes
-
     def test_404_maps_to_none(self):
-        with patch.object(race_archive, "_get_bytes", self.failing_get(404)):
+        with patch.object(race_archive, "urlopen", side_effect=self.http_error(404)):
             self.assertIsNone(schedule_archive.fetch_season(11))
 
     def test_other_errors_are_raised(self):
-        with patch.object(race_archive, "_get_bytes", self.failing_get(500)):
+        with patch.object(race_archive, "urlopen", side_effect=self.http_error(500)), patch.object(
+            race_archive.time, "sleep"
+        ):
             with self.assertRaises(race_archive.ArchiveError):
                 schedule_archive.fetch_season(1)
 
     def test_parses_body_and_uses_season_url(self):
         urls = []
 
-        def get_bytes(url, label, accept, limit=None):
+        def get_bytes(url, label, accept, limit=None, *, allow_404=False):
             urls.append(url)
             return json.dumps([slot(1, 1)]).encode()
 
-        with patch.object(race_archive, "_get_bytes", get_bytes):
+        with patch.object(race_archive, "get_bytes", get_bytes):
             self.assertEqual(schedule_archive.fetch_season(1), [slot(1, 1)])
         self.assertEqual(urls, ["https://alttpr.racing/api/v1/schedule/1"])
 

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from scripts import (
     avatar_mirror,
-    badge_overrides,
+    overrides,
     build_stats,
     highlights,
     participant_stats,
@@ -17,20 +17,13 @@ from scripts import (
     schedule_archive,
     season_ratings,
 )
+from tests import fixtures
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = fixtures.REPO_ROOT
 SOURCE_URL = "https://racetime.gg/alttpr-ladder/races/data"
 GENERATED_AT = datetime(2026, 9, 17, 12, tzinfo=UTC)
-
-
-def entrant(user_id, *, status="done", place=None, finish_time=None, user=None):
-    return {
-        "user": {"id": user_id, "name": user_id} if user is None else user,
-        "status": {"value": status},
-        "place": place,
-        "finish_time": finish_time,
-    }
+entrant = fixtures.entrant
 
 
 def race(
@@ -105,27 +98,21 @@ def payload(
     )
 
 
-def leaderboard(result, mode):
-    for board in result["leaderboards"]:
-        if board["mode"] == mode:
-            return board["rows"]
-    raise AssertionError(f"No leaderboard for mode {mode!r}")
+def badge_index(result):
+    return {badge["id"]: index for index, badge in enumerate(result["badges"])}
 
 
-def row_for(result, mode, name):
-    index = next(
-        position
-        for position, player in enumerate(result["players"])
-        if player["name"] == name
-    )
-    for row in leaderboard(result, mode):
-        if row["p"] == index:
-            return row
-    raise AssertionError(f"No {mode!r} row for {name!r}")
-
-
-def ranked_names(result, mode):
-    return [result["players"][row["p"]]["name"] for row in leaderboard(result, mode)]
+def player_badges_from_races(result):
+    """Reconstruct each player's earned badges `{badge_id: race_index}` from race tags."""
+    badge_ids = [badge["id"] for badge in result["badges"]]
+    earned = [{} for _ in result["players"]]
+    for race_index, race_row in enumerate(result["races"]):
+        for tag in race_row.get("t", []):
+            if tag[0] == "first_win":
+                earned[tag[1]]["first_blood"] = race_index
+            elif tag[0] == "badge":
+                earned[tag[1]][badge_ids[tag[2]]] = race_index
+    return earned
 
 
 class FinishTimeTests(unittest.TestCase):
@@ -262,121 +249,13 @@ def sized_race(name, size, *top, **kwargs):
 
 
 class LeaderboardTests(unittest.TestCase):
-    def test_counts_medals_per_mode_and_overall(self):
-        result = payload(
-            [
-                sized_race("r1", 6, "ana", "ben", "cid", mode="keys"),
-                sized_race("r2", 6, "ben", "ana", "cid", mode="fun"),
-                sized_race("r3", 4, "cid", "ana", mode="fun"),
-            ]
-        )
-        self.assertEqual(result["modes"], ["fun", "keys"])
-
-        keys_row = row_for(result, "keys", "ana")
-        self.assertEqual((keys_row["wins"], keys_row["gold"], keys_row["silver"]), (1, 1, 0))
-
-        overall_row = row_for(result, "all", "ana")
-        self.assertEqual(
-            (overall_row["wins"], overall_row["gold"], overall_row["silver"], overall_row["races"]),
-            (1, 1, 2, 3),
-        )
-        self.assertEqual(overall_row["podiums"], 3)
-        cid = row_for(result, "all", "cid")
-        self.assertEqual((cid["wins"], cid["gold"], cid["bronze"], cid["podiums"]), (1, 1, 2, 3))
-
-    def test_first_in_a_big_field_is_a_win_and_a_diamond(self):
-        result = payload([sized_race("big", 10, "ana", "ben", "cid", "dee", "eve")])
-        expected = {
-            "ana": (1, 1, 0, 0, 0),
-            "ben": (0, 0, 1, 0, 0),
-            "cid": (0, 0, 0, 1, 0),
-            "dee": (0, 0, 0, 0, 1),
-            "eve": (0, 0, 0, 0, 0),
-        }
-        for name, counts in expected.items():
-            row = row_for(result, "all", name)
-            keys = ("wins", "diamond", "gold", "silver", "bronze")
-            self.assertEqual(tuple(row[key] for key in keys), counts, name)
-            self.assertEqual(row["podiums"], sum(counts[1:]), name)
-
-    def test_second_of_two_earns_no_medal(self):
-        result = payload([sized_race("duel", 2, "ana", "ben")])
-        ben = row_for(result, "all", "ben")
-        self.assertEqual((ben["races"], ben["wins"], ben["podiums"]), (1, 0, 0))
-        self.assertEqual(row_for(result, "all", "ana")["gold"], 1)
-
-    def test_sorts_by_medal_then_races_then_name(self):
-        races = [
-            sized_race("g1", 10, "zed"),
-            sized_race("g2", 6, "aaa"),
-            sized_race("g3", 6, "aaa"),
-            sized_race("g4", 6, "bbb"),
-            sized_race("g5", 6, "fill-x", "bbb"),
-            sized_race("g6", 6, "ccc"),
-            sized_race("g7", 6, "fill-x", "fill-y", "ccc"),
-            sized_race("g8", 6, "ddd"),
-            sized_race("g9", 6, "fill-x", "fill-y", "ddd"),
-            sized_race("g10", 6, "fill-x", "fill-y", "fill-z", "ddd"),
-            sized_race("g11", 6, "eee"),
-            sized_race("g12", 6, "fill-x", "fill-y", "eee"),
-            sized_race("g13", 6, "mmm"),
-            sized_race("g14", 6, "fill-x", "fill-y", "mmm"),
-        ]
-        tracked = {"zed", "aaa", "bbb", "ccc", "ddd", "eee", "mmm"}
-        order = [name for name in ranked_names(payload(races), "all") if name in tracked]
-        self.assertEqual(order, ["zed", "aaa", "bbb", "ddd", "ccc", "eee", "mmm"])
-
     def test_payload_publishes_the_medal_tiers(self):
         result = payload([sized_race("one", 2, "ana", "ben")])
         self.assertEqual(
             result["medal_tiers"], [[f, list(m)] for f, m in highlights.MEDAL_TIERS]
         )
 
-    def test_time_stats_cover_finishers_only(self):
-        result = payload(
-            [
-                race(
-                    "times-1",
-                    entrants=[
-                        entrant("racer", place=1, finish_time="PT10M"),
-                        entrant("rival", place=2, finish_time="PT20M"),
-                    ],
-                ),
-                race(
-                    "times-2",
-                    started_at="2026-09-18T20:00:00.000Z",
-                    entrants=[
-                        entrant("racer", place=1, finish_time="PT30M"),
-                        entrant("rival", status="dnf"),
-                    ],
-                ),
-            ]
-        )
-        racer = row_for(result, "all", "racer")
-        self.assertEqual(racer["median_seconds"], 1200)
-
-        rival = row_for(result, "all", "rival")
-        self.assertEqual((rival["races"], rival["dnf"]), (2, 1))
-        self.assertEqual(rival["median_seconds"], 1200)
-
-    def test_time_stats_are_null_without_finishes(self):
-        result = payload(
-            [
-                race(
-                    "dnf-only",
-                    entrants=[
-                        entrant("quitter", status="dnf"),
-                        entrant("banned", status="dq"),
-                    ],
-                )
-            ]
-        )
-        quitter = row_for(result, "all", "quitter")
-        self.assertIsNone(quitter["median_seconds"])
-        self.assertEqual((quitter["dnf"], quitter["dq"]), (1, 0))
-        self.assertEqual(row_for(result, "all", "banned")["dq"], 1)
-
-    def test_finisher_without_place_is_not_a_medalist(self):
+    def test_finisher_without_place_is_counted_in_diagnostics(self):
         result = payload(
             [
                 race(
@@ -388,8 +267,6 @@ class LeaderboardTests(unittest.TestCase):
                 )
             ]
         )
-        ghost = row_for(result, "all", "ghost")
-        self.assertEqual((ghost["races"], ghost["wins"], ghost["dnf"]), (1, 0, 1))
         self.assertEqual(result["diagnostics"]["finishes_without_place"], 1)
 
 
@@ -403,21 +280,26 @@ class PayloadShapeTests(unittest.TestCase):
         result = payload(
             races,
             badge_overrides=[
-                badge_overrides.Override("ana", "hat_trick", "2026-03-01", "Given by hand."),
-                badge_overrides.Override("bob", "sniper", "2026-03-01", None),
+                overrides.BadgeOverride("ana", "hat_trick", "2026-03-01", "Given by hand."),
+                overrides.BadgeOverride("bob", "sniper", "2026-03-01", None),
             ],
         )
         players = {player["id"]: player for player in result["players"]}
-        self.assertEqual(players["ana"]["badges"]["hat_trick"], 1)
-        self.assertEqual(players["bob"]["badges"]["sniper"], 1)
-        self.assertEqual(players["ana"]["badge_notes"], {"hat_trick": "Given by hand."})
+        earned = {
+            player["id"]: badges
+            for player, badges in zip(result["players"], player_badges_from_races(result))
+        }
+        hat_trick = str(badge_index(result)["hat_trick"])
+        self.assertEqual(earned["ana"]["hat_trick"], 1)
+        self.assertEqual(earned["bob"]["sniper"], 1)
+        self.assertEqual(players["ana"]["badge_notes"], {hat_trick: "Given by hand."})
         self.assertNotIn("badge_notes", players["bob"])
         self.assertNotIn("badge_notes", payload(races)["players"][0])
 
     def test_a_badge_given_by_hand_on_a_day_the_racer_missed_fails(self):
         races = [placed_race("only", ["ana"], started_at="2026-03-01T20:00:00.000Z")]
-        missed = [badge_overrides.Override("ana", "hat_trick", "2026-03-02", None)]
-        with self.assertRaisesRegex(badge_overrides.BadgeOverridesError, "ana entered no included race"):
+        missed = [overrides.BadgeOverride("ana", "hat_trick", "2026-03-02", None)]
+        with self.assertRaisesRegex(overrides.BadgeOverridesError, "ana entered no included race"):
             payload(races, badge_overrides=missed)
 
     def test_races_are_ordered_oldest_first(self):
@@ -531,8 +413,6 @@ class PayloadShapeTests(unittest.TestCase):
         )
         self.assertNotIn("a", result["players"][0])
 
-
-class SchemaThreeTests(unittest.TestCase):
     def avatar_races(self):
         def with_avatar(user_id, avatar):
             return entrant(
@@ -653,13 +533,10 @@ class SchemaThreeTests(unittest.TestCase):
     def test_players_carry_rating_fields_and_none_of_the_retired_ones(self):
         result = self.two_races_one_with_a_preset()
         for player in result["players"]:
-            for key in ("rating", "mu", "sigma", "finishes", "mode_ratings", "badges",
-                        "badge_counts", "progress", "streaks"):
+            for key in ("rating", "mu", "sigma", "finishes"):
                 self.assertIn(key, player)
-            self.assertNotIn("rd", player)
-            self.assertNotIn("pbs", player)
-            self.assertNotIn("best_preset", player)
-            self.assertNotIn("provisional", player)
+            for retired in ("rd", "pbs", "best_preset", "provisional", "mode_ratings", "badges", "badge_counts"):
+                self.assertNotIn(retired, player)
 
     def test_race_rows_carry_integer_ratings_and_no_season_without_a_schedule(self):
         result = self.two_races_one_with_a_preset()
@@ -677,45 +554,6 @@ class SchemaThreeTests(unittest.TestCase):
         result = self.two_races_one_with_a_preset()
         self.assertEqual(result["races"][1]["p"], None)
         self.assertEqual(result["diagnostics"]["races_without_preset"], 1)
-
-    def test_mode_ratings_cover_only_the_modes_a_racer_raced(self):
-        result = payload(
-            [
-                placed_race("one", ["ana", "ben", "cid"], info="Step Ladder Series - [keys] - Open"),
-                placed_race(
-                    "two",
-                    ["ben", "ana"],
-                    started_at="2026-09-18T20:00:00.000Z",
-                    info="Step Ladder Series - [simple]",
-                ),
-                placed_race(
-                    "three",
-                    ["ana", "ben"],
-                    started_at="2026-09-19T20:00:00.000Z",
-                    info="Step Ladder Series - [simple]",
-                ),
-            ]
-        )
-        by_id = {player["id"]: player for player in result["players"]}
-        modes = {row["m"] for row in result["races"]}
-        self.assertEqual(len(modes), 2)
-        self.assertEqual(list(by_id["cid"]["mode_ratings"]), [str(result["races"][0]["m"])])
-        self.assertEqual(set(by_id["ana"]["mode_ratings"]), {str(mode) for mode in modes})
-        last = {}
-        for race_row in result["races"]:
-            for entry in race_row["e"]:
-                last[(entry[0], race_row["m"])] = entry[5]
-        index = {player["id"]: i for i, player in enumerate(result["players"])}
-        for player_id, player in by_id.items():
-            self.assertEqual(
-                list(player["mode_ratings"]), sorted(player["mode_ratings"], key=int)
-            )
-            for key, fields in player["mode_ratings"].items():
-                self.assertEqual(set(fields), {"rating", "finishes"})
-                self.assertEqual(fields["rating"], last[(index[player_id], int(key))])
-        simple = str(result["races"][1]["m"])
-        self.assertEqual(by_id["ana"]["mode_ratings"][simple]["finishes"], 2)
-        self.assertEqual(by_id["ana"]["finishes"], 3)
 
     def test_presets_are_sorted_by_mode_then_name_and_indexed_by_races(self):
         result = payload(
@@ -764,9 +602,10 @@ class SchemaThreeTests(unittest.TestCase):
                 )
             ]
         )
-        progress = {player["id"]: player["progress"] for player in result["players"]}
-        self.assertEqual(progress["ana"]["yap"], 1)
-        self.assertEqual(progress["ben"]["yap"], 0)
+        yap = str(badge_index(result)["yap"])
+        progress = {player["id"]: player.get("progress", {}) for player in result["players"]}
+        self.assertEqual(progress["ana"][yap], 1)
+        self.assertNotIn(yap, progress["ben"])
 
     def test_alphabetical_badges_keep_the_names_of_race_time(self):
         entrants = [
@@ -780,8 +619,8 @@ class SchemaThreeTests(unittest.TestCase):
         ]
         result = payload([race("abc", entrants=entrants)], current_names={"id-ana": "Zed"})
         self.assertIn("Zed", [player["name"] for player in result["players"]])
-        for player in result["players"]:
-            self.assertIn("step_letter", player["badges"])
+        for badges in player_badges_from_races(result):
+            self.assertIn("step_letter", badges)
         self.assertNotIn('"ana"', json.dumps(result))
 
 
@@ -1157,32 +996,27 @@ class PokemonAvatarTests(unittest.TestCase):
 class CommittedParticipantDataTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.participants = json.loads(
-            (REPO_ROOT / "site" / "data" / "participants.json").read_text(
-                encoding="utf-8"
-            )
-        )
-        cls.stats = json.loads(
-            (REPO_ROOT / "site" / "data" / "race-stats.json").read_text(encoding="utf-8")
-        )
+        cls.participants = fixtures.committed_participants()
+        cls.stats = fixtures.committed_race_stats()
 
-    def test_repeat_entries_match_badge_counts(self):
-        repeatable = {badge.id for badge in highlights.BADGES if badge.repeatable}
+    def test_repeat_entries_follow_first_unlocks_and_increment_sequentially(self):
+        repeatable = {
+            index for index, badge in enumerate(self.participants["badges"]) if badge["repeatable"]
+        }
+        earned = player_badges_from_races(self.participants)
+        badge_ids = [badge["id"] for badge in self.participants["badges"]]
         found = {}
         for index, race_row in enumerate(self.participants["races"]):
-            for player, badge, count in race_row.get("b", []):
-                self.assertIn(badge, repeatable)
-                found.setdefault((player, badge), []).append((index, count))
-        for player_index, player in enumerate(self.participants["players"]):
-            for badge in repeatable:
-                total = player["badge_counts"].get(badge, 0)
-                entries = found.pop((player_index, badge), [])
-                self.assertEqual(len(entries), max(total - 1, 0), (player_index, badge))
-                self.assertEqual([c for _, c in entries], list(range(2, total + 1)))
-                first = player["badges"].get(badge)
-                for race_index, _ in entries:
-                    self.assertGreater(race_index, first)
-        self.assertEqual(found, {})
+            for player, badge_idx, count in race_row.get("b", []):
+                self.assertIn(badge_idx, repeatable)
+                found.setdefault((player, badge_idx), []).append((index, count))
+        for (player_index, badge_idx), entries in found.items():
+            badge_id = badge_ids[badge_idx]
+            first = earned[player_index].get(badge_id)
+            self.assertIsNotNone(first, (player_index, badge_id))
+            self.assertEqual([c for _, c in entries], list(range(2, len(entries) + 2)))
+            for race_index, _ in entries:
+                self.assertGreater(race_index, first)
 
     def test_reconciles_with_the_dashboard_dataset(self):
         source = self.stats["source"]
@@ -1208,20 +1042,6 @@ class CommittedParticipantDataTests(unittest.TestCase):
             self.assertIsInstance(race_row["u"], int)
             started = datetime.fromtimestamp(race_row["u"], eastern)
             self.assertEqual(started.date().isoformat(), race_row["d"])
-
-    def test_every_mode_has_a_leaderboard(self):
-        modes = [board["mode"] for board in self.participants["leaderboards"]]
-        self.assertEqual(modes, ["all", *self.participants["modes"]])
-
-    def test_mode_races_sum_to_the_overall_total(self):
-        per_mode = {}
-        for board in self.participants["leaderboards"]:
-            if board["mode"] == "all":
-                continue
-            for row in board["rows"]:
-                per_mode[row["p"]] = per_mode.get(row["p"], 0) + row["races"]
-        for row in leaderboard(self.participants, "all"):
-            self.assertEqual(per_mode[row["p"]], row["races"])
 
     def test_schema_version_and_top_level_keys(self):
         self.assertEqual(
@@ -1383,29 +1203,25 @@ class CommittedParticipantDataTests(unittest.TestCase):
                     self.assertGreaterEqual(entry[points_index], before, race_row["r"])
             self.assertGreater(winners, 3000)
 
-    def archived_starts(self):
-        """Each archived race's start, and the seasons' spans, from the committed archive."""
-        starts = {
-            envelope["race"]["name"]: race_archive.parse_timestamp(
-                envelope["race"]["started_at"], "started_at"
-            )
-            for envelope in race_archive.load_races()
-        }
-        return starts, schedule_archive.season_spans(schedule_archive.load_schedule())
-
     def test_no_published_race_started_in_a_season_break(self):
-        starts, spans = self.archived_starts()
+        starts = fixtures.committed_race_starts()
+        spans = fixtures.committed_spans()
         for race_row in self.participants["races"]:
+            full_name = f"{participant_stats.RACE_PREFIX}{race_row['r']}"
             self.assertFalse(
-                schedule_archive.in_season_break(starts[race_row["r"]], spans), race_row["r"]
+                schedule_archive.in_season_break(starts[full_name], spans), race_row["r"]
             )
 
     def test_committed_ledgers_match_the_published_points(self):
         ledgers = season_ratings.load_ledgers(REPO_ROOT / season_ratings.LEDGER_DIRECTORY)
         players = self.participants["players"]
         modes = self.participants["modes"]
-        published = {race_row["r"]: race_row for race_row in self.participants["races"]}
-        starts, spans = self.archived_starts()
+        published = {
+            f"{participant_stats.RACE_PREFIX}{race_row['r']}": race_row
+            for race_row in self.participants["races"]
+        }
+        starts = fixtures.committed_race_starts()
+        spans = fixtures.committed_spans()
         unpublished = set()
         for season, ledger in ledgers.items():
             for name, locked in ledger.races.items():
@@ -1435,13 +1251,10 @@ class CommittedParticipantDataTests(unittest.TestCase):
 
     def test_every_player_has_the_rating_fields(self):
         for player in self.participants["players"]:
-            for key in ("rating", "mu", "sigma", "finishes", "mode_ratings", "badges",
-                        "badge_counts", "progress", "streaks"):
+            for key in ("rating", "mu", "sigma", "finishes"):
                 self.assertIn(key, player)
-            self.assertNotIn("rd", player)
-            self.assertNotIn("pbs", player)
-            self.assertNotIn("best_preset", player)
-            self.assertNotIn("provisional", player)
+            for retired in ("rd", "pbs", "best_preset", "provisional", "mode_ratings", "badges", "badge_counts"):
+                self.assertNotIn(retired, player)
             self.assertIsInstance(player["rating"], int)
             self.assertIsInstance(player["mu"], float)
             self.assertIsInstance(player["sigma"], float)
@@ -1464,24 +1277,6 @@ class CommittedParticipantDataTests(unittest.TestCase):
         for index, player in enumerate(self.participants["players"]):
             self.assertEqual(player["rating"], last[index])
 
-    def test_every_mode_rating_matches_the_racers_last_entry_in_that_mode(self):
-        last = {}
-        raced = {}
-        for race_row in self.participants["races"]:
-            for entry in race_row["e"]:
-                last[(entry[0], race_row["m"])] = entry[5]
-                raced.setdefault(entry[0], set()).add(race_row["m"])
-        for index, player in enumerate(self.participants["players"]):
-            mode_ratings = player["mode_ratings"]
-            self.assertEqual(list(mode_ratings), [str(m) for m in sorted(raced.get(index, ()))])
-            for key, fields in mode_ratings.items():
-                self.assertEqual(fields["rating"], last[(index, int(key))])
-
-    def test_mode_finishes_sum_to_the_overall_finishes(self):
-        for player in self.participants["players"]:
-            total = sum(fields["finishes"] for fields in player["mode_ratings"].values())
-            self.assertEqual(total, player["finishes"])
-
     def test_published_keys_match_privacy_allowlist(self):
         self.assertEqual(
             set(self.participants),
@@ -1499,7 +1294,6 @@ class CommittedParticipantDataTests(unittest.TestCase):
                 "players",
                 "avatar_changes",
                 "races",
-                "leaderboards",
                 "badges",
                 "records",
                 "facts",
@@ -1525,69 +1319,39 @@ class CommittedParticipantDataTests(unittest.TestCase):
         }
         for preset in self.participants["presets"]:
             self.assertEqual(set(preset), preset_keys)
-        required_player_keys = {
-            "id",
-            "name",
-            "rating",
-            "mu",
-            "sigma",
-            "finishes",
-            "mode_ratings",
-            "badges",
-            "badge_counts",
+        required_player_keys = {"id", "name", "rating", "mu", "sigma", "finishes"}
+        allowed_player_keys = required_player_keys | {
+            "a",
             "badge_items",
+            "badge_notes",
             "progress",
             "streaks",
             "claim",
         }
-        allowed_player_keys = required_player_keys | {"a", "badge_notes"}
-        mode_rating_keys = {"rating", "finishes"}
         for player in self.participants["players"]:
             self.assertTrue(required_player_keys <= set(player) <= allowed_player_keys)
-            for fields in player["mode_ratings"].values():
-                self.assertEqual(set(fields), mode_rating_keys)
+            for value in player.get("progress", {}).values():
+                self.assertGreater(value, 0)
         required_race_keys = {"r", "m", "d", "u", "n", "p", "e"}
         allowed_race_keys = required_race_keys | {"s", "t", "b"}
         for race_row in self.participants["races"]:
             self.assertTrue(required_race_keys <= set(race_row) <= allowed_race_keys)
-        leaderboard_row_keys = {
-            "p",
-            "races",
-            "wins",
-            "diamond",
-            "gold",
-            "silver",
-            "bronze",
-            "podiums",
-            "dnf",
-            "dq",
-            "median_seconds",
+        required_badge_keys = {
+            "id",
+            "label",
+            "description",
+            "target",
+            "repeatable",
+            "item_kind",
+            "image",
         }
-        for board in self.participants["leaderboards"]:
-            self.assertEqual(set(board), {"mode", "rows"})
-            for row in board["rows"]:
-                self.assertEqual(set(row), leaderboard_row_keys)
         for badge in self.participants["badges"]:
-            self.assertEqual(
-                set(badge),
-                {"id", "label", "description", "target", "repeatable", "item_kind", "image", "still"},
-            )
+            self.assertTrue(required_badge_keys <= set(badge) <= required_badge_keys | {"still"})
             self.assertIsInstance(badge["repeatable"], bool)
         for season in self.participants["seasons"]:
             self.assertEqual(set(season), {"n", "first", "last", "ended"})
         for entry in self.participants["season_names"].values():
             self.assertTrue({"kind", "text"} <= set(entry) <= {"kind", "text", "full"})
-
-    def test_badge_counts_cover_exactly_the_repeatable_badges_a_racer_holds(self):
-        repeatable = {badge["id"] for badge in self.participants["badges"] if badge["repeatable"]}
-        self.assertTrue(repeatable)
-        for player in self.participants["players"]:
-            counts = player["badge_counts"]
-            self.assertEqual(set(counts), repeatable & set(player["badges"]))
-            for badge_id, times in counts.items():
-                with self.subTest(player=player["id"], badge=badge_id):
-                    self.assertIs(type(times), int)
-                    self.assertGreaterEqual(times, 1)
 
     def test_mirrored_leaderboard_constants(self):
         source = (REPO_ROOT / "site" / "leaderboard.js").read_text(encoding="utf-8")

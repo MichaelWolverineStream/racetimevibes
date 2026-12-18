@@ -17,13 +17,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
-# Supports both `python3 scripts/build_stats.py` and `from scripts import featured`.
-try:
-    from scripts import highlights
-except ImportError:
-    import highlights
 
-
+UNKNOWN_MODE = "unknown"
 # Candidates are the racers named by a tag in races of the WINDOW_DAYS days that end
 # LAG_DAYS before the pick's day: D-15 to D-2.
 WINDOW_DAYS = 14
@@ -120,7 +115,7 @@ class _Ladder:
 
     def __init__(self, modes: Sequence[str]) -> None:
         self.categories: list[int | None] = [None] + [
-            index for index, mode in enumerate(modes) if mode != highlights.UNKNOWN_MODE
+            index for index, mode in enumerate(modes) if mode != UNKNOWN_MODE
         ]
         self.maps: dict[tuple[int | None, int | None], dict[int, int]] = {}
         self.tops: dict[tuple[int | None, int | None], frozenset[int]] = {}

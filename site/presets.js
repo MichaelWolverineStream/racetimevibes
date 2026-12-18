@@ -32,21 +32,6 @@ const Presets = (() => {
   const parts = {};
   let model = null;
 
-  function element(tag, className = null, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
-  function plural(count, one, many = `${one}s`) {
-    return `${formatCount(count)} ${count === 1 ? one : many}`;
-  }
-
   function playerName(playerIndex) {
     return participants.players[playerIndex].name;
   }
@@ -87,12 +72,6 @@ const Presets = (() => {
 
   function sum(values) {
     return values.reduce((total, value) => total + value, 0);
-  }
-
-  function median(values) {
-    const ordered = [...values].sort((left, right) => left - right);
-    const middle = Math.floor(ordered.length / 2);
-    return ordered.length % 2 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2;
   }
 
   // Debuts and slots never change after load, so they are worked out once.
@@ -250,18 +229,12 @@ const Presets = (() => {
     return card;
   }
 
-  function racerLink(playerIndex) {
-    const link = element("a", "racer-link", playerName(playerIndex));
-    link.href = playerHash(participants.players[playerIndex].id, ALL_MODES);
-    return link;
-  }
-
   // The headline racer of a card: a big ringed avatar, the linked name and a caption.
   function racerSpot(card, playerIndex, caption) {
     const body = element("div", "presets-spot__racer");
     body.appendChild(UI.markRacers(UI.avatar(playerIndex, SPOT_AVATAR_SIZE), [playerIndex]));
     const text = element("div", "presets-spot__text");
-    text.append(racerLink(playerIndex), caption);
+    text.append(UI.racerLink(playerIndex), caption);
     body.appendChild(text);
     card.appendChild(body);
     return card;
@@ -300,7 +273,7 @@ const Presets = (() => {
       return emptySpot(card, "No races yet");
     }
     const [playerIndex, tally] = ranked[0];
-    const line = caption(`${formatCount(tally.modes.size)} of ${plural(modesRaced.size, "mode")} · ${plural(tally.races, "race")}`);
+    const line = caption(`${formatCount(tally.modes.size)} of ${pluralize(modesRaced.size, "mode")} · ${pluralize(tally.races, "race")}`);
     const modes = [...tally.modes].sort((left, right) => modeOrder(left) - modeOrder(right)).map(modeLabel);
     line.tabIndex = 0;
     bindTooltip(line, `Raced ${modes.join(", ")} ${scopeText()}`);
@@ -328,7 +301,7 @@ const Presets = (() => {
     const row = ranked[0];
     const body = element("div", "presets-spot__mode");
     body.appendChild(modeButton(row.key, "presets-spot__mode-name"));
-    body.appendChild(caption(`${formatCount(row.started)} of ${plural(row.scheduled, "scheduled race")} started`));
+    body.appendChild(caption(`${formatCount(row.started)} of ${pluralize(row.scheduled, "scheduled race")} started`));
     body.appendChild(caption(`${formatPercent(1 - row.started / row.scheduled)} never fired. Hop in!`));
     card.appendChild(body);
     return card;
@@ -343,9 +316,9 @@ const Presets = (() => {
     }
     let text;
     if (state.season === null) {
-      text = `Newest of ${plural(faces.length, modeId === null ? "racer" : `${where} racer`)}`;
+      text = `Newest of ${pluralize(faces.length, modeId === null ? "racer" : `${where} racer`)}`;
     } else {
-      text = modeId === null ? `${plural(faces.length, "racer")} joined the ladder` : `${plural(faces.length, "racer")} new to ${where}`;
+      text = modeId === null ? `${pluralize(faces.length, "racer")} joined the ladder` : `${pluralize(faces.length, "racer")} new to ${where}`;
     }
     card.appendChild(caption(text));
     const row = element("div", "presets-faces");
@@ -385,7 +358,7 @@ const Presets = (() => {
       return emptySpot(card, `No ${modeLabel(state.mode)} races ${scopeText()}`);
     }
     const [playerIndex, races] = ranked[0];
-    return racerSpot(card, playerIndex, caption(`${plural(races, `${modeLabel(state.mode)} race`)}`));
+    return racerSpot(card, playerIndex, caption(`${pluralize(races, `${modeLabel(state.mode)} race`)}`));
   }
 
   function fastestCard(rows) {
@@ -401,10 +374,7 @@ const Presets = (() => {
     }
     const line = element("p", "presets-spot__caption");
     const race = participants.races[best.raceIndex];
-    const time = element("a", "presets-spot__time", formatDuration(best.seconds));
-    time.href = RACE_ROOT + race.r;
-    time.target = "_blank";
-    time.rel = "noopener noreferrer";
+    const time = UI.raceLink(best.raceIndex, formatDuration(best.seconds), "presets-spot__time");
     bindTooltip(time, `Set ${formatRaceDate(race.d)} · open the race`);
     line.append(time, ` · ${presetLabel(best.preset)}`);
     return racerSpot(card, best.playerIndex, line);
@@ -475,7 +445,7 @@ const Presets = (() => {
           render: (cell, row) => {
             cell.appendChild(element("span", row.key === null ? "preset-name presets-muted" : "preset-name", presetLabel(row.key)));
             if (model.presetIndexes.get(`${state.mode}\u0000${row.key}`) === participants.hardest_preset) {
-              cell.append(" ", UI.tag("hardest", "Hardest", `Highest DNF rate among presets with ${participants.preset_min_races}+ races`));
+              cell.append(" ", UI.hardestTag());
             }
           },
         },
@@ -496,7 +466,7 @@ const Presets = (() => {
             fill: row.started / row.scheduled,
             color: color(row),
             text: `${formatCount(row.started)}/${formatCount(row.scheduled)}`,
-            tip: `${where(row)}: ${formatCount(row.started)} of ${plural(row.scheduled, "scheduled race")} started (${formatPercent(row.started / row.scheduled)}), ${formatCount(cancelled)} never did`,
+            tip: `${where(row)}: ${formatCount(row.started)} of ${pluralize(row.scheduled, "scheduled race")} started (${formatPercent(row.started / row.scheduled)}), ${formatCount(cancelled)} never did`,
           });
         },
       },
@@ -516,7 +486,7 @@ const Presets = (() => {
             share: row.pool.size / scale.pool,
             color: color(row),
             text: formatCount(row.pool.size),
-            tip: `${where(row)}: ${plural(row.pool.size, "racer")} ${scopeText()}${fresh}`,
+            tip: `${where(row)}: ${pluralize(row.pool.size, "racer")} ${scopeText()}${fresh}`,
           });
         },
       },
@@ -535,7 +505,7 @@ const Presets = (() => {
             share: row.mean / scale.mean,
             color: color(row),
             text: formatAverage(row.mean),
-            tip: `${where(row)}: ${formatAverage(row.mean)} racers per race over ${plural(row.races, "race")}, median ${formatCount(row.median)}, biggest room ${formatCount(row.biggest)}`,
+            tip: `${where(row)}: ${formatAverage(row.mean)} racers per race over ${pluralize(row.races, "race")}, median ${formatCount(row.median)}, biggest room ${formatCount(row.biggest)}`,
           });
         },
       },
@@ -552,8 +522,7 @@ const Presets = (() => {
             dash(cell, `No timed finish ${scopeText()}`);
             return;
           }
-          const racer = element("span", "presets-racer");
-          racer.append(UI.avatar(row.best.playerIndex, BEST_AVATAR_SIZE), racerLink(row.best.playerIndex));
+          const racer = UI.racerCell(row.best.playerIndex, BEST_AVATAR_SIZE, "presets-racer");
           UI.markRacers(racer, [row.best.playerIndex]);
           const best = element("span", "presets-best");
           best.append(UI.time(row.best.seconds), racer);
@@ -787,7 +756,7 @@ const Presets = (() => {
       parts.cross.replaceChildren(element("li", "presets-cross__empty", `No ${mode} race started ${scopeText()}`));
       return;
     }
-    parts.crossNote.textContent = `Share of its ${plural(pool.size, "racer")} who raced each other mode`;
+    parts.crossNote.textContent = `Share of its ${pluralize(pool.size, "racer")} who raced each other mode`;
     const others = [...pools]
       .filter(([modeId]) => modeId !== state.mode)
       .map(([modeId, otherPool]) => ({ modeId, racers: [...pool].filter((playerIndex) => otherPool.has(playerIndex)) }))
@@ -800,7 +769,7 @@ const Presets = (() => {
       color: modeColor(other.modeId),
       racers: other.racers,
       total: pool.size,
-      tip: `${formatCount(other.racers.length)} of ${plural(pool.size, `${mode} racer`)} ${scopeText()} also raced ${modeLabel(other.modeId)}`,
+      tip: `${formatCount(other.racers.length)} of ${pluralize(pool.size, `${mode} racer`)} ${scopeText()} also raced ${modeLabel(other.modeId)}`,
     }));
     rows.push(crossRow({
       dot: UI.modeDot(state.mode),
@@ -808,7 +777,7 @@ const Presets = (() => {
       color: modeColor(state.mode),
       racers: only,
       total: pool.size,
-      tip: `${formatCount(only.length)} of ${plural(pool.size, `${mode} racer`)} ${scopeText()} raced no other mode`,
+      tip: `${formatCount(only.length)} of ${pluralize(pool.size, `${mode} racer`)} ${scopeText()} raced no other mode`,
       only: true,
     }));
     parts.cross.replaceChildren(...rows);
@@ -857,17 +826,6 @@ const Presets = (() => {
     render();
   }
 
-  function bindSeasonSelect() {
-    const seasons = participants.seasons.map((season) => season.n).reverse();
-    parts.select.replaceChildren(
-      ...seasons.map((season) => new Option(seasonLabel(season), String(season))),
-      new Option("All time", ALL_TIME),
-    );
-    parts.select.addEventListener("change", () => {
-      pickSeason(parts.select.value === ALL_TIME ? null : Number(parts.select.value));
-    });
-  }
-
   // Called by loadParticipants in the task that shows the other racer sections, so this one appears with them.
   function init() {
     const section = document.querySelector("#presets");
@@ -892,8 +850,7 @@ const Presets = (() => {
     model = buildModel();
     state.mode = ALL_MODES;
     state.season = currentSeason();
-    bindSeasonSelect();
-    parts.select.value = state.season === null ? ALL_TIME : String(state.season);
+    UI.bindSeasonSelect(parts.select, state.season, pickSeason, { allValue: ALL_TIME });
     document.querySelector("#presets-season-control").hidden = participants.seasons.length === 0;
     renderNote();
     mountChart(parts.mix, mixChart);

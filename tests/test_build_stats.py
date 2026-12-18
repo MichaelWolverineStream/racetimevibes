@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 
 from scripts import build_stats, highlights, participant_stats, race_archive, schedule_archive
+from tests import fixtures
 
 
 DEFAULT_ENTRANTS = object()
@@ -67,15 +68,7 @@ def seeded(seed, mode="simple"):
     )
 
 
-def slot(slot_id, race_id, started_at, mode=1, season=1):
-    moment = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
-    return {
-        "id": slot_id,
-        "raceId": race_id,
-        "season": season,
-        "time": str(int(moment.timestamp())),
-        "mode": mode,
-    }
+slot = fixtures.slot
 
 
 def published_ahead(schedule):
@@ -181,11 +174,11 @@ class AggregationTests(unittest.TestCase):
         )
 
         self.assertNotIn("hourly", stats)
-        self.assertEqual(sum(item["scheduled_count"] for item in stats["weekday_hourly"]), 2)
+        self.assertEqual(sum(cell[0] for cell in stats["weekday_hourly"]), 2)
         cells = {
-            (item["weekday_label"], item["hour"]): item["scheduled_count"]
-            for item in stats["weekday_hourly"]
-            if item["scheduled_count"]
+            (build_stats.WEEKDAY_LABELS[index // 24], index % 24): cell[0]
+            for index, cell in enumerate(stats["weekday_hourly"])
+            if cell[0]
         }
         self.assertEqual(cells, {("Thursday", 0): 1, ("Wednesday", 1): 1})
 
@@ -536,25 +529,20 @@ class ScheduleAggregationTests(unittest.TestCase):
         self.assertEqual(stats["source"]["schedule_counted_through"], "2026-06-08T17:00:00Z")
         by_hour = {
             hour: {
-                key: sum(
-                    item[key] for item in stats["weekday_hourly"] if item["hour"] == hour
-                )
-                for key in ("scheduled_count", "started_count")
+                "scheduled_count": sum(
+                    cell[0] for i, cell in enumerate(stats["weekday_hourly"]) if i % 24 == hour
+                ),
+                "started_count": sum(
+                    cell[1] for i, cell in enumerate(stats["weekday_hourly"]) if i % 24 == hour
+                ),
             }
             for hour in (13, 15, 17)
         }
         self.assertEqual(by_hour[13], {"scheduled_count": 2, "started_count": 2})
         self.assertEqual(by_hour[15], {"scheduled_count": 1, "started_count": 0})
         self.assertEqual(by_hour[17], {"scheduled_count": 0, "started_count": 0})
-        monday_13 = next(
-            item
-            for item in stats["weekday_hourly"]
-            if item["weekday_label"] == "Monday" and item["hour"] == 13
-        )
-        self.assertEqual(
-            (monday_13["scheduled_count"], monday_13["average_racers"], monday_13["band"]),
-            (2, 5, None),
-        )
+        monday_13 = stats["weekday_hourly"][13]
+        self.assertEqual((monday_13[0], monday_13[2], monday_13[3]), (2, 5, 0))
 
     def test_stops_a_day_before_the_newest_race(self):
         stats = aggregate(
@@ -620,8 +608,8 @@ class ScheduleAggregationTests(unittest.TestCase):
         stats = aggregate([race("a", started_at="2026-06-01T17:00:00Z")], [])
 
         self.assertIsNone(stats["source"]["schedule_counted_through"])
-        self.assertTrue(all(item["scheduled_count"] == 0 for item in stats["weekday_hourly"]))
-        self.assertTrue(all(item["band"] is None for item in stats["weekday_hourly"]))
+        self.assertTrue(all(cell[0] == 0 for cell in stats["weekday_hourly"]))
+        self.assertTrue(all(cell[3] == 0 for cell in stats["weekday_hourly"]))
         (month,) = stats["monthly"]
         self.assertEqual(month["scheduled_day_count"], 0)
         self.assertIsNone(month["entries_per_day"])
@@ -694,12 +682,11 @@ class ScheduleAggregationTests(unittest.TestCase):
 
         stats = aggregate(races, schedule)
 
-        monday = {
-            item["hour"]: item for item in stats["weekday_hourly"] if item["weekday"] == 0
-        }
+        band_by_code = {code: band for band, code in build_stats.BAND_CODES.items()}
+        monday = stats["weekday_hourly"][:24]
         # The quartiles of 1..7 are 2 and 6; a tie with a quartile takes the outer band.
         self.assertEqual(
-            {hour: monday[hour]["band"] for hour in range(9, 18)},
+            {hour: band_by_code[monday[hour][3]] for hour in range(9, 18)},
             {
                 9: None,
                 10: None,
@@ -712,8 +699,8 @@ class ScheduleAggregationTests(unittest.TestCase):
                 17: "prime",
             },
         )
-        self.assertEqual(monday[17]["average_racers"], 7)
-        self.assertTrue(all(item["band"] is None for item in stats["weekday_hourly"] if item["weekday"] != 0))
+        self.assertEqual(monday[17][2], 7)
+        self.assertTrue(all(cell[3] == 0 for cell in stats["weekday_hourly"][24:]))
 
     def test_per_day_entries_count_only_days_with_scheduled_races(self):
         stats = aggregate(
@@ -777,12 +764,12 @@ class ScheduleAggregationTests(unittest.TestCase):
         periods = {item["id"]: item for item in stats["periods"]}
         self.assertEqual(
             {
-                period_id: sum(item["scheduled_count"] for item in period["weekday_hourly"])
+                period_id: sum(cell[0] for cell in period["weekday_hourly"])
                 for period_id, period in periods.items()
             },
             {"2026-Q2": 1, "2026-Q3": 2},
         )
-        self.assertEqual(sum(item["scheduled_count"] for item in stats["weekday_hourly"]), 3)
+        self.assertEqual(sum(cell[0] for cell in stats["weekday_hourly"]), 3)
 
     def test_seasons_bucket_slots_and_races_by_their_start(self):
         stats = aggregate(
@@ -1460,9 +1447,8 @@ class BuildTests(unittest.TestCase):
             (stats["diagnostics"]["schedule"]["scheduled_count"], stats["diagnostics"]["schedule"]["started_count"]),
             (2, 1),
         )
-        self.assertEqual(
-            comments["races"], {"alttpr-ladder/kept-race-0001": [["player-a", "gg", None]]}
-        )
+        self.assertEqual(comments["users"], ["player-a"])
+        self.assertEqual(comments["races"], {"kept-race-0001": [[0, "gg"]]})
         self.assertEqual(
             json.loads(self.output_paths[2].read_text(encoding="utf-8")), comments
         )
@@ -1523,7 +1509,8 @@ class BuildTests(unittest.TestCase):
             },
         )
         chest_counts = {
-            user_id: count for user_id, _text, count in comments["races"]["alttpr-ladder/kept-race-0001"]
+            comments["users"][entry[0]]: entry[2] if len(entry) == 3 else None
+            for entry in comments["races"]["kept-race-0001"]
         }
         self.assertEqual(chest_counts, {"honest": 128, "banned": None})
 
@@ -1574,21 +1561,17 @@ class CommittedDatasetTests(unittest.TestCase):
             cells = selection["weekday_hourly"]
             self.assertNotIn("hourly", selection)
             self.assertEqual(len(cells), 168)
-            self.assertTrue(
-                all(item["started_count"] <= item["scheduled_count"] for item in cells)
-            )
-            self.assertTrue(
-                {item["band"] for item in cells} <= {"prime", "normal", "quiet", None}
-            )
-        for key in ("scheduled_count", "started_count"):
+            self.assertTrue(all(cell[1] <= cell[0] for cell in cells))
+            self.assertTrue({cell[3] for cell in cells} <= {0, 1, 2, 3})
+        for slot_index, key in ((0, "scheduled_count"), (1, "started_count")):
             self.assertEqual(
-                sum(item[key] for item in data["weekday_hourly"]), schedule[key]
+                sum(cell[slot_index] for cell in data["weekday_hourly"]), schedule[key]
             )
             self.assertEqual(
                 sum(
-                    item[key]
+                    cell[slot_index]
                     for period in data["periods"]
-                    for item in period["weekday_hourly"]
+                    for cell in period["weekday_hourly"]
                 ),
                 schedule[key],
             )
@@ -1686,15 +1669,6 @@ class CommittedDatasetTests(unittest.TestCase):
                 "schedule_counted_through",
             },
         )
-        cell_keys = {
-            "weekday",
-            "weekday_label",
-            "hour",
-            "scheduled_count",
-            "started_count",
-            "average_racers",
-            "band",
-        }
         entry_summary_keys = {
             "race_count",
             "entrant_total",
@@ -1705,7 +1679,8 @@ class CommittedDatasetTests(unittest.TestCase):
         }
         for selection in [data, *data["periods"]]:
             for cell in selection["weekday_hourly"]:
-                self.assertEqual(set(cell), cell_keys)
+                self.assertIsInstance(cell, list)
+                self.assertEqual(len(cell), 4)
         period_keys = {
             "id",
             "label",
@@ -1791,9 +1766,6 @@ class CommittedDatasetTests(unittest.TestCase):
         legend = re.search(r"Fewer than (\d+) scheduled races", index_html)
         self.assertIsNotNone(legend)
         self.assertEqual(int(legend.group(1)), build_stats.BAND_MIN_SCHEDULED)
-        real_field = re.search(r"<h4>Races with (\d+)\+ racers</h4>", index_html)
-        self.assertIsNotNone(real_field)
-        self.assertEqual(int(real_field.group(1)), build_stats.REAL_FIELD_MIN)
 
     def test_matches_a_rebuild_from_the_archive(self):
         committed_paths = (

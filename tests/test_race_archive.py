@@ -9,6 +9,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from scripts import race_archive
+from tests import fixtures
 
 
 NOW = datetime(2026, 10, 27, 12, tzinfo=UTC)
@@ -164,7 +165,7 @@ class FetchTests(unittest.TestCase):
     def test_get_bytes_sends_the_accept_header_and_returns_the_body(self, mocked_urlopen):
         response_body(mocked_urlopen).read.return_value = b"\x89PNG"
 
-        body = race_archive._get_bytes("https://example.test/a.png", "Avatar", "image/png")
+        body = race_archive.get_bytes("https://example.test/a.png", "Avatar", "image/png")
 
         self.assertEqual(body, b"\x89PNG")
         request = mocked_urlopen.call_args.args[0]
@@ -175,7 +176,7 @@ class FetchTests(unittest.TestCase):
     def test_get_bytes_with_a_limit_reads_at_most_one_byte_more(self, mocked_urlopen):
         response_body(mocked_urlopen).read.return_value = b"\x89PNG"
 
-        race_archive._get_bytes("https://example.test/a.png", "Avatar", "image/png", limit=10)
+        race_archive.get_bytes("https://example.test/a.png", "Avatar", "image/png", limit=10)
 
         response_body(mocked_urlopen).read.assert_called_once_with(11)
 
@@ -690,21 +691,21 @@ class RacerAvatarTests(ArchiveTestCase):
 
 class CommittedArchiveTests(unittest.TestCase):
     def test_committed_archive_is_valid(self):
-        envelopes = race_archive.load_races()
+        envelopes = fixtures.committed_races()
         self.assertTrue(envelopes)
-        names = race_archive.load_racer_names()
+        names = fixtures.committed_racer_names()
         self.assertTrue(names)
 
     def test_committed_archive_is_compact(self):
         archive_dir = race_archive.ARCHIVE_DIR
         files = [
             (race_archive.race_path(archive_dir, envelope["race"]["name"]), envelope)
-            for envelope in race_archive.load_races()
+            for envelope in fixtures.committed_races()
         ]
         files.append(
             (
                 archive_dir / race_archive.RACER_NAMES_FILE,
-                race_archive.load_racer_names(),
+                fixtures.committed_racer_names(),
             )
         )
         stale = [

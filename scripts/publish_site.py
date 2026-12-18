@@ -103,7 +103,7 @@ def publish(site_dir: Path, out_dir: Path) -> int:
         stripped[path.relative_to(site_dir)] = result
         saved += len(source) - len(result)
 
-    shutil.copytree(site_dir, out_dir)
+    shutil.copytree(site_dir, out_dir, ignore=shutil.ignore_patterns(".DS_Store", ".claude"))
     for relative, result in stripped.items():
         (out_dir / relative).write_bytes(result)
     return saved

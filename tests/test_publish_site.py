@@ -133,6 +133,21 @@ class PublishTests(unittest.TestCase):
                     publish(site, out)
                 self.assertFalse(out.exists())
 
+    def test_publish_skips_macos_and_agent_dotfiles(self):
+        site = self.make_site(
+            {
+                "index.html": "<p>ok</p>\n",
+                ".DS_Store": b"\x00\x00",
+                "assets/.DS_Store": b"\x00\x00",
+                ".claude/.cc-writes/tmp": b"x",
+            }
+        )
+        out = site.parent / "out"
+
+        publish(site, out)
+
+        self.assertEqual(set(self.files_under(out)), {Path("index.html")})
+
 
 class SiteStylesheetTests(unittest.TestCase):
     def test_every_site_stylesheet_publishes_without_comments(self):

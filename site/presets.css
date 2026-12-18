@@ -32,7 +32,7 @@
   background:
     linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 75%, transparent) 50%, transparent 60%) no-repeat -100% 0 / 250% 100%,
     var(--paper);
-  animation: presets-shine 1200ms 700ms ease-out both;
+  animation: shine-layered 1200ms 700ms ease-out both;
 }
 
 .presets-spot:nth-child(2) {
@@ -41,15 +41,6 @@
 
 .presets-spot:nth-child(3) {
   animation-delay: 940ms;
-}
-
-@keyframes presets-shine {
-  from {
-    background-position: 200% 0, 0 0;
-  }
-  to {
-    background-position: -100% 0, 0 0;
-  }
 }
 
 .presets-spot__label {
@@ -104,12 +95,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.presets-spot__caption:focus-visible,
-.presets-faces__more:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .presets-spot__time {
   color: var(--ink);
   font-weight: 800;
@@ -135,12 +120,6 @@
 
 .presets-spot__mode-name:hover span {
   color: var(--accent);
-}
-
-.presets-spot__mode-name:focus-visible,
-.presets-mode-link:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .presets-faces {
@@ -220,12 +199,6 @@
 .presets-muted,
 .presets-dash {
   color: var(--muted);
-}
-
-.presets-dash:focus-visible,
-.presets-meter:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 /* A bar against its column's largest value, then the value. The track takes the cell's width, so the bars

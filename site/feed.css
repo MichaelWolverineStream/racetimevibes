@@ -74,13 +74,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .comment-hero__stage,
-  .updates-sidebar__body {
-    animation: none;
-  }
-}
-
 /* 01 / Latest panel */
 .chart-panel--latest {
   border-top-color: var(--accent);
@@ -665,16 +658,7 @@
   background: linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 70%, transparent) 50%, transparent 60%) no-repeat 200% 0 / 250% 100%;
   pointer-events: none;
   content: "";
-  animation: feed-inspect-shine 1100ms 250ms ease-out both;
-}
-
-@keyframes feed-inspect-shine {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
+  animation: shine 1100ms 250ms ease-out both;
 }
 
 /* A second sheen crosses on hover, on its own layer: the opening sheen's animation holds the ::after background,
@@ -696,11 +680,6 @@
 /* Reduced motion: both sheens stay parked off the pill, and the pill neither lifts nor slides its arrow. This
    block sits after the rules it overrides, so it wins at equal specificity. */
 @media (prefers-reduced-motion: reduce) {
-  .feed-row__inspect,
-  .feed-row__inspect-arrow {
-    transition: none;
-  }
-
   .feed-row__inspect::after {
     animation: none;
   }
@@ -1118,11 +1097,6 @@
   text-decoration: underline;
 }
 
-.feed-spotlight__badge:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
 .feed-spotlight__badge img {
   flex: none;
   border-radius: 3px;
@@ -1151,7 +1125,7 @@
   .feed-spotlight {
     animation:
       arrive 500ms 140ms ease-out both,
-      feed-spotlight-shine 1200ms 700ms ease-out both;
+      shine-layered 1200ms 700ms ease-out both;
   }
 
   .feed-spotlight__face {
@@ -1168,17 +1142,6 @@
   .feed-spotlight:hover .feed-spotlight__sparkle,
   .feed-spotlight:focus-within .feed-spotlight__sparkle {
     animation: feed-spotlight-twinkle 600ms ease-out;
-  }
-}
-
-/* With the sheen 2.5 times the card's width, 200% parks it off the left edge and -100% off the right. */
-@keyframes feed-spotlight-shine {
-  from {
-    background-position: 200% 0, 0 0;
-  }
-
-  to {
-    background-position: -100% 0, 0 0;
   }
 }
 
@@ -1210,35 +1173,14 @@
   line-height: 1;
 }
 
-.feed-badges {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px 8px;
-}
-
-.feed-badges__item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  font-size: var(--text-xs);
-  text-align: center;
-}
-
-.feed-badges__item .racer-link {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+.feed-badges,
 .feed-avatars {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px 8px;
 }
 
+.feed-badges__item,
 .feed-avatars__item {
   display: flex;
   flex-direction: column;
@@ -1249,6 +1191,7 @@
   text-align: center;
 }
 
+.feed-badges__item .racer-link,
 .feed-avatars__item .racer-link {
   max-width: 100%;
   overflow: hidden;

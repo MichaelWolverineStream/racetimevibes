@@ -1,9 +1,7 @@
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
-from scripts import badge_overrides, highlights
+from scripts import highlights, overrides
+from tests import fixtures
 
 
 def entry(**fields):
@@ -14,19 +12,10 @@ def valid(*entries):
     return {"schema_version": 1, "overrides": list(entries) or [entry()]}
 
 
-class BadgeOverridesTestCase(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.path = Path(temp.name) / "badge-overrides.json"
-
-    def write(self, body):
-        self.path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
-        return self.path
-
-    def assertRejected(self, body, pattern=None):
-        with self.assertRaisesRegex(badge_overrides.BadgeOverridesError, pattern or "badge-overrides.json"):
-            badge_overrides.load(self.write(body))
+class BadgeOverridesTestCase(fixtures.JsonFileTestCase):
+    FILENAME = "badge-overrides.json"
+    LOADER = staticmethod(overrides.load_badge_overrides)
+    ERROR = overrides.BadgeOverridesError
 
     def assertEntryRejected(self, pattern, **fields):
         self.assertRejected(valid(entry(**fields)), pattern)
@@ -39,22 +28,22 @@ class LoadTests(BadgeOverridesTestCase):
             entry(racer="aaa", badge="hat_trick"),
         )
         self.assertEqual(
-            badge_overrides.load(self.write(body)),
+            overrides.load_badge_overrides(self.write(body)),
             [
-                badge_overrides.Override("bbb", "hat_trick", "2026-11-04", "Raced offline"),
-                badge_overrides.Override("aaa", "hat_trick", "2026-11-03", None),
+                overrides.BadgeOverride("bbb", "hat_trick", "2026-11-04", "Raced offline"),
+                overrides.BadgeOverride("aaa", "hat_trick", "2026-11-03", None),
             ],
         )
 
     def test_no_overrides_is_valid(self):
-        self.assertEqual(badge_overrides.load(self.write(valid() | {"overrides": []})), [])
+        self.assertEqual(overrides.load_badge_overrides(self.write(valid() | {"overrides": []})), [])
 
     def test_the_committed_file_loads(self):
-        self.assertIsInstance(badge_overrides.load(), list)
+        self.assertIsInstance(overrides.load_badge_overrides(), list)
 
     def test_a_missing_file_is_rejected(self):
-        with self.assertRaisesRegex(badge_overrides.BadgeOverridesError, "badge-overrides.json.*missing"):
-            badge_overrides.load(self.path)
+        with self.assertRaisesRegex(overrides.BadgeOverridesError, "badge-overrides.json.*missing"):
+            overrides.load_badge_overrides(self.path)
 
     def test_invalid_json_and_non_objects_are_rejected(self):
         self.assertRejected("{nope", "not valid JSON")
@@ -100,7 +89,7 @@ class LoadTests(BadgeOverridesTestCase):
             with self.subTest(day=day):
                 self.assertEntryRejected("override 1 date .* must be written YYYY-MM-DD", date=day)
         self.assertEntryRejected("override 1 date 2026-02-30 is not a real date", date="2026-02-30")
-        badge_overrides.load(self.write(valid(entry(date="2026-11-03"))))
+        overrides.load_badge_overrides(self.write(valid(entry(date="2026-11-03"))))
 
     def test_notes_must_be_clean_non_empty_strings(self):
         for note in ("", None, 5):
@@ -114,11 +103,11 @@ class LoadTests(BadgeOverridesTestCase):
     def test_notes_are_capped_at_160_characters(self):
         self.assertEntryRejected("override 1 note is longer than 160", note="x" * 161)
         note = "x" * 160
-        self.assertEqual(badge_overrides.load(self.write(valid(entry(note=note))))[0].note, note)
+        self.assertEqual(overrides.load_badge_overrides(self.write(valid(entry(note=note))))[0].note, note)
 
     def test_notes_may_hold_non_ascii_and_emoji(self):
         note = "Gewonnen in Köln \N{PARTY POPPER}"
-        self.assertEqual(badge_overrides.load(self.write(valid(entry(note=note))))[0].note, note)
+        self.assertEqual(overrides.load_badge_overrides(self.write(valid(entry(note=note))))[0].note, note)
 
     def test_a_racer_cannot_get_the_same_badge_twice(self):
         self.assertRejected(valid(entry(), entry(date="2026-11-04")), "overrides 1 and 2 both give aaa the badge hat_trick")
@@ -126,7 +115,7 @@ class LoadTests(BadgeOverridesTestCase):
     def test_other_badges_and_other_racers_are_fine(self):
         other = next(b.id for b in highlights.BADGES if b.id not in ("hat_trick", "first_blood"))
         body = valid(entry(), entry(badge=other), entry(racer="bbb"))
-        self.assertEqual(len(badge_overrides.load(self.write(body))), 3)
+        self.assertEqual(len(overrides.load_badge_overrides(self.write(body))), 3)
 
 
 class ResolveTests(unittest.TestCase):
@@ -139,43 +128,43 @@ class ResolveTests(unittest.TestCase):
     ]
 
     def override(self, racer="aaa", badge="hat_trick", date="2026-11-03", note=None):
-        return badge_overrides.Override(racer, badge, date, note)
+        return overrides.BadgeOverride(racer, badge, date, note)
 
     def test_it_picks_the_last_race_of_the_day_the_racer_ran(self):
-        resolved = badge_overrides.resolve([self.override()], self.records, self.players)
+        resolved = overrides.resolve_badge_overrides([self.override()], self.records, self.players)
         self.assertEqual(resolved.granted, {(0, "hat_trick"): 2})
-        resolved = badge_overrides.resolve([self.override(racer="bbb")], self.records, self.players)
+        resolved = overrides.resolve_badge_overrides([self.override(racer="bbb")], self.records, self.players)
         self.assertEqual(resolved.granted, {(1, "hat_trick"): 1})
 
     def test_it_ignores_later_races_the_racer_wasnt_in(self):
-        resolved = badge_overrides.resolve([self.override(date="2026-11-04", racer="bbb")], self.records, self.players)
+        resolved = overrides.resolve_badge_overrides([self.override(date="2026-11-04", racer="bbb")], self.records, self.players)
         self.assertEqual(resolved.granted, {(1, "hat_trick"): 3})
 
     def test_granted_is_keyed_by_player_index_and_badge(self):
         other = next(b.id for b in highlights.BADGES if b.id not in ("hat_trick", "first_blood"))
-        overrides = [self.override(), self.override(badge=other), self.override(racer="bbb")]
-        resolved = badge_overrides.resolve(overrides, self.records, self.players)
+        items = [self.override(), self.override(badge=other), self.override(racer="bbb")]
+        resolved = overrides.resolve_badge_overrides(items, self.records, self.players)
         self.assertEqual(set(resolved.granted), {(0, "hat_trick"), (0, other), (1, "hat_trick")})
 
     def test_notes_hold_only_overrides_with_a_note(self):
-        overrides = [self.override(note="By hand"), self.override(racer="bbb")]
-        resolved = badge_overrides.resolve(overrides, self.records, self.players)
+        items = [self.override(note="By hand"), self.override(racer="bbb")]
+        resolved = overrides.resolve_badge_overrides(items, self.records, self.players)
         self.assertEqual(resolved.notes, {0: {"hat_trick": "By hand"}})
 
     def test_an_unknown_racer_is_rejected(self):
         with self.assertRaisesRegex(
-            badge_overrides.BadgeOverridesError, "hat_trick for zzz on 2026-11-03.*no included race"
+            overrides.BadgeOverridesError, "hat_trick for zzz on 2026-11-03.*no included race"
         ):
-            badge_overrides.resolve([self.override(racer="zzz")], self.records, self.players)
+            overrides.resolve_badge_overrides([self.override(racer="zzz")], self.records, self.players)
 
     def test_a_date_the_racer_didnt_race_is_rejected(self):
         with self.assertRaisesRegex(
-            badge_overrides.BadgeOverridesError, "for aaa on 2026-11-04: Alice entered no included race"
+            overrides.BadgeOverridesError, "for aaa on 2026-11-04: Alice entered no included race"
         ):
-            badge_overrides.resolve([self.override(date="2026-11-04")], self.records, self.players)
+            overrides.resolve_badge_overrides([self.override(date="2026-11-04")], self.records, self.players)
 
     def test_no_overrides_gives_nothing(self):
-        resolved = badge_overrides.resolve([], self.records, self.players)
+        resolved = overrides.resolve_badge_overrides([], self.records, self.players)
         self.assertEqual(resolved.granted, {})
         self.assertEqual(resolved.notes, {})
 

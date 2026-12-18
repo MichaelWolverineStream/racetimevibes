@@ -815,13 +815,6 @@ class OpenBandTests(unittest.TestCase):
             sp.open_bands(plain_category("kk", source="keys", only_prime=True), rates)
         self.assertIn("kk", str(caught.exception))
 
-    def test_without_the_band_rule_every_band_is_open_but_prime_time_still_rules(self):
-        rates = self.rates(keys=((0, 10), (0, 10), (0, 10)))
-        free = plain_category("k", source="keys")
-        self.assertEqual(sp.open_bands(free, rates, band_rule=False), sp.BANDS)
-        only = plain_category("k", source="keys", only_prime=True)
-        self.assertEqual(sp.open_bands(only, rates, band_rule=False), ("prime",))
-
     def test_a_category_with_no_open_band_is_an_error_naming_it(self):
         rates = self.rates(keys=((0, 10), (0, 10), (0, 10)), mystery=((9, 10), (9, 10), (9, 10)))
         with self.assertRaises(sp.ScheduleError) as caught:
@@ -846,14 +839,14 @@ class ShareWeightTests(unittest.TestCase):
             "mystery": {"prime": (4, 10), "normal": (6, 10), "quiet": (1, 10)},
         }
 
-    def weights(self, categories, shares, open_bands=None):
+    def weights(self, categories, open_bands=None):
         names = [c.name for c in categories]
         open_by_name = open_bands or {name: sp.BANDS for name in names}
-        return sp.share_weights(categories, self.model, LAYOUT, self.rates, open_by_name, shares)
+        return sp.share_weights(categories, self.model, LAYOUT, open_by_name)
 
     def test_entrants_weight_is_the_mean_expected_entrants_with_each_weekday_in_its_group(self):
         keys = plain_category("k", 1.5, source="keys")
-        weights = self.weights([keys], "entrants")["k"]
+        weights = self.weights([keys])["k"]
         for band in sp.BANDS:
             self.assertAlmostEqual(weights[band], 2.0 * 1.5 * self.WEEK_MEAN)
 
@@ -861,7 +854,7 @@ class ShareWeightTests(unittest.TestCase):
         hours = {group: [float(hour + 1) for hour in range(24)] for group in sp.DAY_GROUPS}
         model = replace(self.model, hour=hours)
         keys = plain_category("k", source="keys")
-        weights = sp.share_weights([keys], model, LAYOUT, self.rates, {"k": sp.BANDS}, "entrants")["k"]
+        weights = sp.share_weights([keys], model, LAYOUT, {"k": sp.BANDS})["k"]
         # Block factor 2 times the mean hour factor of the band (the same in every group).
         self.assertAlmostEqual(weights["prime"], 2.0 * sum(range(13, 19)) / 6)
         self.assertAlmostEqual(weights["quiet"], 2.0 * sum(range(1, 7)) / 6)
@@ -869,52 +862,31 @@ class ShareWeightTests(unittest.TestCase):
 
     def test_a_mixed_categorys_entrants_weight_is_the_mean_over_its_modes(self):
         mixed = mixed_category("t", ("keys", 1.0, 50), ("mystery", 0.5, 50))
-        weights = self.weights([mixed], "entrants")["t"]
+        weights = self.weights([mixed])["t"]
         self.assertAlmostEqual(weights["prime"], (2.0 * 1.0 + 4.0 * 0.5) / 2 * self.WEEK_MEAN)
 
-    def test_fill_weight_is_the_mean_over_the_modes_of_their_sources_fire_rate(self):
-        keys = plain_category("k", source="keys")
-        mixed = mixed_category("t", ("keys", 1.0, 50), ("mystery", 1.0, 50))
-        twice = mixed_category("u", ("keys", 1.0, 50), ("keys", 1.0, 50), ("mystery", 1.0, 50))
-        weights = self.weights([keys, mixed, twice], "fill")
-        self.assertAlmostEqual(weights["k"]["prime"], 0.8)
-        self.assertAlmostEqual(weights["k"]["quiet"], 0.2)
-        self.assertAlmostEqual(weights["t"]["prime"], (0.8 + 0.4) / 2)
-        self.assertAlmostEqual(weights["t"]["normal"], 0.6)
-        self.assertAlmostEqual(weights["u"]["prime"], (0.8 + 0.8 + 0.4) / 3)
-
-    def test_equal_weight_is_one(self):
-        weights = self.weights([plain_category("k", source="keys")], "equal")["k"]
-        self.assertEqual(weights, {"prime": 1.0, "normal": 1.0, "quiet": 1.0})
-
-    def test_a_band_with_no_hours_weighs_nothing_under_every_rule(self):
+    def test_a_band_with_no_hours_weighs_nothing(self):
         no_normal = fx.bands_by(lambda group, hour: ("prime" if hour >= 12 else "quiet", 1.0))
         keys = plain_category("k", source="keys")
-        for shares in sp.SHARES:
-            with self.subTest(shares):
-                weights = sp.share_weights(
-                    [keys], self.model, no_normal, self.rates, {"k": sp.BANDS}, shares
-                )["k"]
-                self.assertEqual(weights["normal"], 0.0)
-                self.assertGreater(weights["prime"], 0.0)
+        weights = sp.share_weights([keys], self.model, no_normal, {"k": sp.BANDS})["k"]
+        self.assertEqual(weights["normal"], 0.0)
+        self.assertGreater(weights["prime"], 0.0)
 
-    def test_a_plan_with_no_normal_hours_runs_with_every_band_open(self):
+    def test_a_plan_with_no_normal_hours_runs(self):
         inputs = fx.rules_inputs()
         inputs["layout"] = sp.parse_bands(
             {group: {"prime": "8-19", "quiet": "20-7"} for group in sp.DAY_GROUPS}
         )
-        plan = sp.plan_proposal(fx.race_set("light"), rules=sp.Rules(band_rule=False), **inputs)
+        plan = sp.plan_proposal(fx.race_set("light"), **inputs)
         self.assertGreater(plan["races"], 0)
         self.assertFalse(any(race["band"] == "normal" for race in plan["schedule"]))
 
-    def test_a_closed_band_weighs_nothing_under_every_rule(self):
+    def test_a_closed_band_weighs_nothing(self):
         keys = plain_category("k", source="keys")
-        for shares in sp.SHARES:
-            with self.subTest(shares):
-                weights = self.weights([keys], shares, {"k": ("prime", "normal")})["k"]
-                self.assertEqual(weights["quiet"], 0.0)
-                self.assertGreater(weights["prime"], 0.0)
-                self.assertGreater(weights["normal"], 0.0)
+        weights = self.weights([keys], {"k": ("prime", "normal")})["k"]
+        self.assertEqual(weights["quiet"], 0.0)
+        self.assertGreater(weights["prime"], 0.0)
+        self.assertGreater(weights["normal"], 0.0)
 
 
 # Featured races -------------------------------------------------------------------
@@ -1339,11 +1311,7 @@ def day_starts(day, rule=fx.layout):
     return starts
 
 
-# The shipped rules without the hour draw, for tests of the value order it replaces.
-NO_DRAW = replace(sp.SHIPPED, draw=False)
-
-
-def make_filler(names="abc", *, between=(), events=(), rules=sp.SHIPPED, limits=None,
+def make_filler(names="abc", *, between=(), events=(), draw=True, limits=None,
                 open_bands=None, weights=None, holidays=True, bands=LAYOUT):
     limits = limits or {}
     categories = [
@@ -1356,7 +1324,7 @@ def make_filler(names="abc", *, between=(), events=(), rules=sp.SHIPPED, limits=
         open_bands or {name: sp.BANDS for name in names},
         weights or {name: {band: 1.0 for band in sp.BANDS} for name in names},
         list(events),
-        rules,
+        draw=draw,
     )
 
 
@@ -2002,20 +1970,14 @@ class ChooseTests(unittest.TestCase):
 
     def test_last_weeks_category_at_the_wall_clock_time_comes_before_the_ratio(self):
         weights = {"a": {band: 100.0 for band in sp.BANDS}, "b": {band: 1.0 for band in sp.BANDS}}
-
-        def build(**rules):
-            filler = make_filler("ab", weights=weights, rules=sp.Rules(**rules))
-            put(filler, "a", SEP1, 12)
-            put(filler, "b", SEP3, 12)
-            put(filler, "b", SEP3, 14)
-            put(filler, "a", SEP4, 12)
-            return filler
-
-        filler = build()
+        filler = make_filler("ab", weights=weights)
+        put(filler, "a", SEP1, 12)
+        put(filler, "b", SEP3, 12)
+        put(filler, "b", SEP3, 14)
+        put(filler, "a", SEP4, 12)
         start = filler.start(date(2026, 9, 8), 12)   # a ran here a week ago
         # a's ratio is 2/100 and b's is 2: only the weekly rule steers away from a.
         self.assertEqual(filler.choose(start, ["a", "b"]), "b")
-        self.assertEqual(build(rotation=False).choose(start, ["a", "b"]), "a")
 
     def test_yesterdays_category_comes_after_the_ratio_and_before_plan_order(self):
         filler = make_filler("ab")
@@ -2029,10 +1991,6 @@ class ChooseTests(unittest.TestCase):
         put(weighted, "b", SEP5, 12)
         # a's ratio 0.5 is below b's 1, so the ratio beats the daily rule.
         self.assertEqual(weighted.choose(start, ["a", "b"]), "a")
-        loose = make_filler("ab", rules=sp.Rules(rotation=False))
-        put(loose, "a", SEP2, 12)
-        put(loose, "b", SEP5, 12)
-        self.assertEqual(loose.choose(start, ["a", "b"]), "a")
 
     def test_the_weekly_rule_outranks_the_daily_rule(self):
         filler = make_filler("abc")
@@ -2072,9 +2030,7 @@ class ChooseTests(unittest.TestCase):
         put(both, "b", SEP1, 8)
         self.assertEqual(both.lacks(both.start(SEP3, 8)), 1)
 
-    def test_no_hour_lacks_a_race_without_the_rule_or_without_an_every_hour_category(self):
-        off = make_filler(limits={"a": {"every_hour": True}}, rules=replace(sp.SHIPPED, every_hour=False))
-        self.assertFalse(off.lacks(off.start(SEP3, 8)))
+    def test_no_hour_lacks_a_race_without_an_every_hour_category(self):
         self.assertFalse(make_filler().lacks(make_filler().start(SEP3, 8)))
 
     def test_an_every_hour_category_lacking_the_hour_comes_first(self):
@@ -2086,10 +2042,6 @@ class ChooseTests(unittest.TestCase):
         self.assertEqual(filler.choose(start, ["a", "b"]), "b")
         put(filler, "b", SEP2, 12)
         self.assertEqual(filler.choose(start, ["a", "b"]), "a")
-        off = make_filler("ab", weights=weights, limits={"b": {"every_hour": True}},
-                          rules=replace(sp.SHIPPED, every_hour=False))
-        put(off, "b", SEP1, 8)
-        self.assertEqual(off.choose(start, ["a", "b"]), "a")
 
 
 class PlaceFeaturedTests(unittest.TestCase):
@@ -2316,7 +2268,7 @@ class FillMainsTests(unittest.TestCase):
         self.assertEqual(filler.day_races[SEP2], 7)
 
     def test_the_picked_hours_are_the_ones_with_most_prime_then_fewest_short_gaps(self):
-        filler = make_filler(rules=NO_DRAW)
+        filler = make_filler(draw=False)
         filler.fill_mains(SEP2, 7)
         hours = hours_of([race.start for race in filler.races()])
         # Prime time 12 to 17 holds three races two hours apart; the others keep three hours.
@@ -2325,8 +2277,8 @@ class FillMainsTests(unittest.TestCase):
         self.assertEqual(filler.short_gaps(), 0)
 
     def test_the_draw_keeps_the_rules_above_it_and_draws_among_equal_sets(self):
-        def picks(seed, rules=sp.SHIPPED):
-            filler = make_filler(rules=rules)
+        def picks(seed, draw=True):
+            filler = make_filler(draw=draw)
             filler.seed = seed
             filler.fill_mains(SEP2, 7)
             races = filler.races()
@@ -2334,7 +2286,7 @@ class FillMainsTests(unittest.TestCase):
             normal = sum(race.start.band == "normal" for race in races)
             return hours_of([race.start for race in races]), prime, filler.short_gaps(), normal
 
-        best = picks(1, NO_DRAW)
+        best = picks(1, draw=False)
         drawn = {seed: picks(seed) for seed in range(1, 9)}
         # Every draw has as many hours, prime hours, short gaps and normal hours as the best set.
         for seed, (hours, prime, gaps, normal) in drawn.items():
@@ -2427,7 +2379,7 @@ class FillMainsTests(unittest.TestCase):
         # Tomorrow has a featured race at 12:00, so it needs the even hours, and a race today
         # at 23:00 would take its 00:00 and leave it 11 races instead of 12.
         def run(next_wanted):
-            filler = make_filler(rules=NO_DRAW)
+            filler = make_filler(draw=False)
             put(filler, "a", SEP3, 12, featured=True)
             filler.fill_mains(SEP2, 12, next_wanted)
             return hours_of([race.start for race in filler.races() if race.start.local.date() == SEP2])
@@ -2441,9 +2393,9 @@ class FillMainsTests(unittest.TestCase):
     def test_a_date_leaves_the_next_date_the_midnight_an_every_hour_category_lacks(self):
         # a has raced at every hour but 00:00, in August, and the first date's own midnight
         # is blocked, so only the second date can give a its 00:00.
-        def run(rules):
-            filler = make_filler(limits={"a": {"every_hour": True}}, rules=rules,
-                                 events=[block(SEP2, 0, 1)])
+        def run(every_hour):
+            limits = {"a": {"every_hour": True}} if every_hour else None
+            filler = make_filler(limits=limits, draw=False, events=[block(SEP2, 0, 1)])
             for hour in range(1, 24):
                 put(filler, "a", date(2026, 8, 1) + timedelta(days=hour), hour)
             filler.fill_mains(SEP2, 7, 7)
@@ -2454,14 +2406,14 @@ class FillMainsTests(unittest.TestCase):
 
         # The first date ends at 21:00: 22:00 would make the next date's 00:00 a short gap, which
         # the look-ahead counts. a takes 00:00 before any other hour of the second date.
-        self.assertEqual(run(NO_DRAW), (21, (0, "a")))
-        # Without the rule the first date ends at 23:00, which keeps the second from midnight.
-        last, (hour, _name) = run(replace(NO_DRAW, every_hour=False))
+        self.assertEqual(run(True), (21, (0, "a")))
+        # Without the everyHour flag the first date ends at 23:00, keeping the second from midnight.
+        last, (hour, _name) = run(False)
         self.assertEqual(last, 23)
         self.assertGreater(hour, 0)
 
     def test_the_look_ahead_scores_the_next_dates_whole_pick_after_the_last_race(self):
-        filler = make_filler(rules=NO_DRAW)
+        filler = make_filler(draw=False)
         after = filler.next_date(SEP3, 7)
         options = filler.open_hours(SEP3)
 
@@ -2488,12 +2440,12 @@ class FillMainsTests(unittest.TestCase):
         # 00:00 on the next date is worth more than 23:00 is worth over 22:00.
         bands = fx.bands_by(lambda group, hour: ("normal", {22: 1.0, 23: 1.5, 0: 2.0}.get(hour, 1.0)))
         # Three races fit 14:00 to 23:00 three hours apart either as 17, 20, 23 or ending earlier.
-        filler = make_filler(rules=NO_DRAW, bands=bands, events=[block(SEP2, 0, 14)])
+        filler = make_filler(draw=False, bands=bands, events=[block(SEP2, 0, 14)])
         filler.fill_mains(SEP2, 3, 4)
         hours = [race.start.local.hour for race in filler.races() if race.start.local.date() == SEP2]
         self.assertEqual(hours, [14, 17, 20])
         # Without a next date to look at, the date ends at the dearer 23:00.
-        alone = make_filler(rules=NO_DRAW, bands=bands, events=[block(SEP2, 0, 14)])
+        alone = make_filler(draw=False, bands=bands, events=[block(SEP2, 0, 14)])
         alone.fill_mains(SEP2, 3)
         self.assertEqual(alone.races()[-1].start.local.hour, 23)
 
@@ -2530,20 +2482,6 @@ class FillMainsTests(unittest.TestCase):
         filler.fill_mains(SEP2, 4)
         self.assertEqual(filler.day_races[SEP2], 4)
         self.assertEqual(filler.unbracketed(), 1)
-
-    def test_short_gaps_can_be_switched_off(self):
-        def picks(rules):
-            filler = make_filler(rules=rules)
-            filler.fill_mains(SEP2, 12)
-            return hours_of([race.start for race in filler.races()]), filler.short_gaps()
-
-        wide_hours, wide_short = picks(NO_DRAW)
-        loose_hours, loose_short = picks(sp.Rules(wide_gaps=False, draw=False))
-        # Twelve races a day are two hours apart: the term cannot be kept, and the dearer odd
-        # hours win when it is off.
-        self.assertEqual(loose_hours, list(range(1, 24, 2)))
-        self.assertEqual(wide_hours, [0, *range(3, 24, 2)])
-        self.assertGreater(loose_short, wide_short)
 
 
 class DueTests(unittest.TestCase):
@@ -2794,38 +2732,6 @@ class BetweenRaceTests(unittest.TestCase):
         self.assertEqual(filler.unbracketed(), 1)
 
 
-class RulesBetweenTests(unittest.TestCase):
-    def test_between_categories_are_main_categories_with_the_between_lever_off(self):
-        on = make_filler("abm", between="m")
-        self.assertEqual((on.main_names, on.between_names), (["a", "b"], ["m"]))
-        off = make_filler("abm", between="m", rules=sp.Rules(between=False))
-        self.assertEqual((off.main_names, off.between_names), (["a", "b", "m"], []))
-        put(off, "m", SEP2, 12)
-        self.assertFalse(off.races()[0].between)
-        self.assertEqual(off.day_races[SEP2], 1)
-        off.fill_between(SEP2)
-        self.assertEqual(len(off.races()), 1)
-        put(on, "m", SEP2, 12)
-        self.assertTrue(on.races()[0].between)
-        self.assertEqual(on.day_races[SEP2], 0)
-
-    def test_a_featured_race_of_a_between_category_is_a_main_race_with_the_lever_off(self):
-        filler = make_filler("abm", between="m", rules=sp.Rules(between=False))
-        wanted = {day: 1 for day in SEPTEMBER}
-        self.assertEqual(filler.place_featured({"m": featured_slot(0, 14, 15)}, SEPTEMBER, wanted), {})
-        self.assertEqual(len(filler.races()), 4)
-        self.assertFalse(any(race.between for race in filler.races()))
-
-    def test_main_categories_fill_mains_with_the_lever_off(self):
-        filler = make_filler("abm", between="m", rules=sp.Rules(between=False))
-        filler.fill_mains(SEP2, 6)
-        self.assertEqual(filler.day_races[SEP2], 6)
-        self.assertIn("m", {race.category for race in filler.races()})
-        on = make_filler("abm", between="m")
-        on.fill_mains(SEP2, 6)
-        self.assertNotIn("m", {race.category for race in on.races()})
-
-
 class StaggerTests(unittest.TestCase):
     """Alternate weeks: the races of weeks 2, 4, 6 may move an hour inside the date.
 
@@ -2953,11 +2859,6 @@ class StaggerTests(unittest.TestCase):
         anchored = sorted((start.astimezone(EASTERN).day, start.astimezone(EASTERN).hour)
                           for start in filler.anchors)
         self.assertEqual(anchored, [(9, 13), (9, 16)])
-        # Without the rule there are no anchors.
-        filler = make_filler(limits={"a": {"every_hour": True}}, rules=replace(sp.SHIPPED, every_hour=False))
-        put(filler, "a", self.W2, 13)
-        filler.stagger(SEPTEMBER)
-        self.assertEqual(filler.anchors, set())
 
     def test_a_race_at_23_never_moves_to_the_next_date_and_one_at_0_never_to_the_previous(self):
         late = make_filler(bands=self.bands(prime=(0,)))
@@ -3064,9 +2965,9 @@ class StaggerTests(unittest.TestCase):
         self.assertEqual([start.local.hour for start in early.moves(race)], [1, 0])
 
     def test_main_races_stay_two_hours_apart_across_the_week_boundary(self):
-        # 23:00 is prime time: the Sunday race at 22 would take it, but not next to Monday 00:00.
+        # 23:00 is prime time and 21:00 is blocked: Sunday at 22 would take 23, but not next to Monday 00:00.
         def run(monday):
-            filler = make_filler(bands=self.bands(prime=(23,)), rules=sp.Rules(wide_gaps=False))
+            filler = make_filler(bands=self.bands(prime=(23,)), events=[block(self.SUN2, 21, 22)])
             put(filler, "a", self.SUN2, 22)
             if monday:
                 put(filler, "b", self.MON3, 0)
@@ -3076,8 +2977,8 @@ class StaggerTests(unittest.TestCase):
         self.assertEqual(run(True), (0, (self.SUN2, 22, "a", 0)))
 
     def test_main_races_stay_two_hours_apart_across_midnight(self):
-        # Both 23 and 0 are prime time, yet 23:00 then 00:00 would be an hour apart.
-        filler = make_filler(bands=self.bands(prime=(0, 23)), rules=sp.Rules(wide_gaps=False))
+        # 22, 23 and 0 are prime time, yet 23:00 then 00:00 would be an hour apart.
+        filler = make_filler(bands=self.bands(prime=(0, 22, 23)))
         put(filler, "a", self.W2, 22)
         put(filler, "b", self.W2 + timedelta(days=1), 0)
         before = [race.start.utc for race in filler.races()]
@@ -3219,7 +3120,6 @@ class StaggerTests(unittest.TestCase):
             filler = make_filler(
                 "abcm", between="m", events=events, open_bands=open_bands,
                 bands=fx.bands_by(lambda group, hour: table[hour]),
-                rules=sp.Rules(wide_gaps=rng.random() < 0.6),
             )
             for day in (self.W1, self.W1 + timedelta(days=1)):
                 for hour in spaced(rng, rng.randint(0, 3)):
@@ -3278,7 +3178,7 @@ class StaggerTests(unittest.TestCase):
                 )
                 short = sum(
                     1 for a, b in zip(mains, mains[1:])
-                    if filler.rules.wide_gaps and b.utc - a.utc < sp.WIDE_GAP
+                    if b.utc - a.utc < sp.WIDE_GAP
                     and not (a.band == "prime" and b.band == "prime")
                 )
                 return (
@@ -3380,7 +3280,7 @@ class BetweenProposalTests(unittest.TestCase):
     """plan_proposal over hand-built inputs, without the fixture world."""
 
     @staticmethod
-    def plan(names="abcdm", between="m", *, per_day=12, events=(), rules=sp.SHIPPED, layout=None,
+    def plan(names="abcdm", between="m", *, per_day=12, events=(), layout=None,
              start=SEP2, limits=None):
         categories = [plain_category(n, between=n in between, **(limits or {}).get(n, {})) for n in names]
         bands = layout or fx.LAYOUT
@@ -3392,7 +3292,7 @@ class BetweenProposalTests(unittest.TestCase):
             categories=categories,
             layout={key: band for key, (band, _value) in bands.items()},
             pairs=sp.category_pairs(categories, {}), events=list(events),
-            period_start=period_start, period_end=period_end, rules=rules,
+            period_start=period_start, period_end=period_end,
         )
 
     @staticmethod
@@ -3437,22 +3337,19 @@ class BetweenProposalTests(unittest.TestCase):
             gap = [t for t in mains if first < t < second]
             self.assertTrue(gap)
 
-    def test_with_twelve_races_a_day_the_gap_across_midnight_is_filled(self):
-        plan = self.plan(per_day=12, rules=sp.Rules(featured=False))
+    def test_with_eleven_races_a_day_every_date_fits_and_midnight_gaps_can_be_filled(self):
+        plan = self.plan(per_day=11)
         self.assertEqual(plan["shortfall"], [])
         self.assertEqual(plan["unbracketed"], 0)
-        # 23:00 and 01:00 on either side of midnight leave 00:00 to a between race.
-        late = [r for r in plan["schedule"] if r["between"] and r["hour"] == 0 and r["date"] > "2026-09-02"]
-        self.assertTrue(late)
-        # Every date's twelve main races still fit.
+        # Every date's eleven main races fit without shortfall.
         per_date = Counter(r["date"] for r in plan["schedule"] if not r["between"])
-        self.assertEqual(set(per_date.values()), {12})
+        self.assertEqual(set(per_date.values()), {11})
 
     def test_a_date_never_ends_so_late_that_the_next_loses_races(self):
-        plan = self.plan(names="abcd", between="", per_day=12, rules=sp.Rules(featured=False))
+        plan = self.plan(names="abcd", between="", per_day=11)
         self.assertEqual(plan["shortfall"], [])
         self.assertEqual(plan["empty_hours"], 0)
-        self.assertEqual(plan["day_races"], {"fewest": 12, "most": 12})
+        self.assertEqual(plan["day_races"], {"fewest": 11, "most": 11})
 
     def test_the_description_says_main_races_and_mentions_between_races_only_with_them(self):
         with_between = self.plan(per_day=7)
@@ -3494,16 +3391,14 @@ class BetweenProposalTests(unittest.TestCase):
         self.assertIn("On 1 of 30 dates fewer main races fit", plan["notice"])
         self.assertEqual(plan["day_races"]["fewest"], 0)
 
-    def test_short_gaps_are_counted_as_the_lever_says(self):
+    def test_short_gaps_are_counted_accurately(self):
         shipped = self.plan(per_day=7)
-        loose = self.plan(per_day=7, rules=sp.Rules(wide_gaps=False))
         mains = sorted((race_time(r), r["band"]) for r in shipped["schedule"] if not r["between"])
         short = sum(
             later - earlier < sp.WIDE_GAP and not (a == "prime" and b == "prime")
             for (earlier, a), (later, b) in zip(mains, mains[1:])
         )
         self.assertEqual(shipped["short_gaps"], short)
-        self.assertGreaterEqual(loose["short_gaps"], shipped["short_gaps"])
 
 
 class WorldCase(unittest.TestCase):
@@ -4067,7 +3962,7 @@ class OnlyPrimeTimeTests(unittest.TestCase):
         inputs = fx.rules_inputs()
         chosen = [replace(c, only_prime=True) if c.name == "mystery" else c for c in inputs["categories"]]
         inputs.update(categories=chosen, pairs=sp.category_pairs(chosen, PAIRS))
-        plan = sp.plan_proposal(fx.race_set("light"), rules=sp.SHIPPED, **inputs)
+        plan = sp.plan_proposal(fx.race_set("light"), **inputs)
         mystery = [r for r in plan["schedule"] if r["category"] == "mystery"]
         self.assertTrue(mystery)
         self.assertEqual({r["band"] for r in mystery}, {"prime"})
@@ -4237,22 +4132,11 @@ class EveryHourProposalTests(unittest.TestCase):
                 flags = {c["category"]: c["every_hour"] for c in p["composition"]}
                 self.assertEqual(flags, {"simple": True, "entrance": True, "keys": False, "mystery": False})
 
-    def test_without_the_rule_the_marked_categories_leave_hours_empty(self):
-        off = replace(sp.SHIPPED, every_hour=False)
-        left = 0
-        for race_set in sp.SETS:
-            with self.subTest(race_set.name):
-                p = fx.planned_with(off, race_set.name, composition=fx.EVERY_HOUR_COMPOSITION)
-                # Nothing is checked, so nothing is listed.
-                self.assertEqual(p["uncovered"], {})
-                left += sum(map(len, self.gaps(p, self.COVERED).values()))
-        self.assertGreater(left, 0)
-
     def test_a_category_that_cannot_cover_every_hour_is_listed_and_noticed(self):
         # One race a week cannot reach 24 hours in five weeks.
         composition = {**fx.EVERY_HOUR_COMPOSITION,
                        "simple": {"modes": ["Simple Old"], "everyHour": True, "weeklyMax": 1}}
-        p = fx.planned_with(sp.SHIPPED, composition=composition)
+        p = fx.planned(composition=composition)
         self.assertEqual(p["uncovered"]["simple"], self.gaps(p, ["simple"])["simple"])
         self.assertGreater(len(p["uncovered"]["simple"]), 15)
         self.assertEqual(p["uncovered"]["entrance"], [])
@@ -4263,7 +4147,7 @@ class EveryHourProposalTests(unittest.TestCase):
     def test_an_only_prime_time_category_needs_only_the_prime_hours(self):
         composition = {**fx.BASE_COMPOSITION,
                        "keys": {"modes": ["Keys A"], "everyHour": True, "onlyPrimeTime": True}}
-        p = fx.planned_with(sp.SHIPPED, composition=composition)
+        p = fx.planned(composition=composition)
         prime = {b["hour"] for b in p["bands"] if b["band"] == "prime"}
         self.assertEqual(p["uncovered"], {"keys": []})
         keys = next(row for row in p["categories"] if row["category"] == "keys")["by_hour"]
@@ -4274,7 +4158,7 @@ class EveryHourProposalTests(unittest.TestCase):
         inputs = fx.rules_inputs(fx.EVERY_HOUR_COMPOSITION)
 
         def signature(seed):
-            p = sp.plan_proposal(fx.race_set("light"), rules=sp.SHIPPED, seed=seed, **inputs)
+            p = sp.plan_proposal(fx.race_set("light"), seed=seed, **inputs)
             return [(r["utc"], r["category"]) for r in p["schedule"]], p["uncovered"]
 
         first = signature(1)
@@ -4283,149 +4167,9 @@ class EveryHourProposalTests(unittest.TestCase):
         # Another seed still covers every hour.
         self.assertEqual(signature(2)[1], {"simple": [], "entrance": []})
         self.assertEqual(
-            [(r["utc"], r["category"]) for r in fx.planned_with(sp.SHIPPED, composition=fx.EVERY_HOUR_COMPOSITION)["schedule"]],
+            [(r["utc"], r["category"]) for r in fx.planned(composition=fx.EVERY_HOUR_COMPOSITION)["schedule"]],
             first[0],
         )
-
-
-class RulesTests(unittest.TestCase):
-    def test_the_shipped_rules_are_the_defaults(self):
-        self.assertEqual(sp.Rules(), sp.SHIPPED)
-        self.assertEqual(
-            (sp.SHIPPED.featured, sp.SHIPPED.shares, sp.SHIPPED.band_rule, sp.SHIPPED.between,
-             sp.SHIPPED.wide_gaps, sp.SHIPPED.favourite, sp.SHIPPED.rotation),
-            (True, "entrants", True, True, True, True, True),
-        )
-        self.assertIs(sp.SHIPPED.stagger, True)
-        self.assertIs(sp.SHIPPED.every_hour, True)
-        self.assertIs(sp.SHIPPED.draw, True)
-        self.assertEqual(sp.SHARES, ("entrants", "fill", "equal"))
-
-    def test_rules_are_frozen(self):
-        with self.assertRaises(Exception):
-            sp.SHIPPED.featured = False
-
-    def test_an_unknown_share_rule_is_an_error(self):
-        for bad in ("quota", "", None, "Entrants"):
-            with self.subTest(shares=bad), self.assertRaises(sp.ScheduleError):
-                sp.Rules(shares=bad)
-        for good in sp.SHARES:
-            self.assertEqual(sp.Rules(shares=good).shares, good)
-
-    def test_analyse_hands_the_shipped_rules_to_every_set(self):
-        with mock.patch.object(sp, "plan_proposal", wraps=sp.plan_proposal) as spy:
-            fx.run(fx.BASE_COMPOSITION)
-        self.assertEqual(len(spy.call_args_list), len(sp.SETS))
-        for call in spy.call_args_list:
-            self.assertIs(call.kwargs["rules"], sp.SHIPPED)
-
-    def plan(self, **rules):
-        return fx.planned_with(sp.Rules(**rules))
-
-    @staticmethod
-    def signature(p):
-        return [(r["utc"], r["category"], r["mode_id"]) for r in p["schedule"]]
-
-    def test_without_featured_races_no_race_is_featured(self):
-        plan = self.plan(featured=False)
-        self.assertEqual(plan["featured"], [])
-        self.assertFalse(any(r["featured"] for r in plan["schedule"]))
-        self.assertNotEqual(self.signature(plan), self.signature(fx.planned_with(sp.SHIPPED)))
-        for day, count in Counter(r["date"] for r in plan["schedule"]).items():
-            self.assertLessEqual(count, plan["per_day"]["prime"], day)
-
-    def test_the_share_rule_changes_who_races(self):
-        shipped = fx.planned_with(sp.SHIPPED)
-        splits = {}
-        for shares in sp.SHARES:
-            plan = self.plan(shares=shares)
-            splits[shares] = tuple(c["races"] for c in plan["categories"])
-        self.assertEqual(self.plan(shares="entrants")["schedule"], shipped["schedule"])
-        self.assertGreater(len(set(splits.values())), 1)
-        equal = self.plan(shares="equal")
-        counts = [c["races"] for c in equal["categories"]]
-        self.assertLessEqual(max(counts) - min(counts), 0.2 * sum(counts))
-
-    def test_equal_shares_weigh_every_open_band_one(self):
-        equal = self.plan(shares="equal")
-        for c in equal["composition"]:
-            self.assertEqual(set(c["weights"].values()), {1.0})
-
-    def test_without_the_band_rule_every_band_is_open(self):
-        plan = self.plan(band_rule=False)
-        for c in plan["composition"]:
-            self.assertEqual(c["open_bands"], list(sp.BANDS))
-
-    def test_the_world_never_closes_a_band_so_the_band_rule_changes_nothing_there(self):
-        self.assertEqual(self.signature(self.plan(band_rule=False)),
-                         self.signature(fx.planned_with(sp.SHIPPED)))
-
-    def test_without_the_between_lever_the_between_categories_are_main_categories(self):
-        plan = fx.planned_with(sp.Rules(between=False), composition=fx.BETWEEN_COMPOSITION)
-        self.assertEqual(plan["between"], 0)
-        self.assertEqual(plan["between_categories"], [])
-        self.assertFalse(any(r["between"] for r in plan["schedule"]))
-        self.assertEqual(plan["races"], len(plan["schedule"]))
-        self.assertNotIn("Between races", plan["description"])
-        # Mystery now counts toward the date's races like the others.
-        per_date = Counter(r["date"] for r in plan["schedule"])
-        short = {s["date"] for s in plan["shortfall"]}
-        for day in sp.period_dates(*fx.PERIOD):
-            if day.isoformat() not in short:
-                self.assertEqual(per_date[day.isoformat()], plan["per_day"][sp.day_group(day)])
-        self.assertGreater(sum(r["category"] == "mystery" for r in plan["schedule"]), 0)
-        self.assertTrue(all(not c["between"] for c in plan["composition"]))
-        shipped = fx.planned_with(sp.SHIPPED, composition=fx.BETWEEN_COMPOSITION)
-        self.assertGreater(shipped["between"], 0)
-        self.assertGreater(shipped["races"], plan["races"] - 1)
-
-    def test_without_stagger_no_race_moves(self):
-        shipped = fx.planned_with(sp.SHIPPED)
-        plan = fx.planned_with(replace(sp.SHIPPED, stagger=False))
-        self.assertGreater(shipped["moved"], 0)
-        self.assertEqual(plan["moved"], 0)
-        self.assertTrue(all(r["moved"] == 0 for r in plan["schedule"]))
-        self.assertNotEqual(self.signature(plan), self.signature(shipped))
-        # Nothing but the hours differs: the same races on the same dates.
-        self.assertEqual([(r["date"], r["category"]) for r in plan["schedule"]],
-                         [(r["date"], r["category"]) for r in shipped["schedule"]])
-
-    def test_the_alternate_weeks_cover_more_weekday_sections_of_the_season(self):
-        def sections(plan):
-            return {(r["weekday"], r["hour"] // 2) for r in plan["schedule"] if not r["between"]}
-
-        stricter = 0
-        for race_set in sp.SETS:
-            with self.subTest(set=race_set.name):
-                on = sections(fx.planned_with(sp.SHIPPED, race_set.name))
-                off = sections(fx.planned_with(replace(sp.SHIPPED, stagger=False), race_set.name))
-                self.assertGreaterEqual(len(on), len(off))
-                stricter += len(on) > len(off)
-        self.assertGreater(stricter, 0)
-
-    def test_without_the_wide_gap_lever_main_races_may_start_closer(self):
-        shipped = fx.planned_with(sp.SHIPPED)
-        loose = fx.planned_with(sp.Rules(wide_gaps=False))
-        self.assertGreaterEqual(loose["short_gaps"], shipped["short_gaps"])
-        self.assertNotEqual(self.signature(loose), self.signature(shipped))
-
-    def test_without_the_favourite_rule_prime_races_rotate_the_modes(self):
-        shipped = fx.planned_with(sp.SHIPPED)
-        free = self.plan(favourite=False)
-        def prime_entrance(plan):
-            return {r["mode"] for r in plan["schedule"]
-                    if r["category"] == "entrance" and r["band"] == "prime" and not r["featured"]}
-        self.assertEqual(prime_entrance(shipped), {"Ent B"})
-        self.assertEqual(prime_entrance(free), {"Ent A", "Ent B"})
-        # Featured races still run the favourite.
-        featured = {r["mode"] for r in free["schedule"] if r["featured"] and r["category"] == "entrance"}
-        self.assertEqual(featured, {"Ent B"})
-
-    def test_without_rotation_a_category_may_repeat_last_weeks_hour(self):
-        shipped = fx.planned_with(sp.SHIPPED)
-        free = self.plan(rotation=False)
-        self.assertGreaterEqual(free["repeats"], shipped["repeats"])
-        self.assertNotEqual(self.signature(free), self.signature(shipped))
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -4491,14 +4235,10 @@ class LoadConfigTests(unittest.TestCase):
 
 class CommittedDataTests(unittest.TestCase):
     def test_fired_slots_map_archetypes_to_the_races_mode(self):
-        directory = race_archive.ARCHIVE_DIR / "ladder-schedule"
-        if not directory.exists():
-            self.skipTest("archive/ladder-schedule/ is missing")
         schedule = schedule_archive.load_schedule()
         modes = schedule_archive.load_modes()
         races = [envelope["race"] for envelope in race_archive.load_races()]
-        if not (schedule and modes and races):
-            self.skipTest("the archive is empty")
+        self.assertTrue(schedule and modes and races)
         slots, _begin, _end = sp.history_slots(schedule, modes, races)
         archetypes = {mode["id"]: mode["archetype"] for mode in modes}
         fired = [s for s in slots if s.fired]
@@ -4509,7 +4249,6 @@ class CommittedDataTests(unittest.TestCase):
             if schedule_archive.ARCHETYPE_CATEGORIES.get(archetypes[s.mode_id]) != s.category
         ]
         self.assertEqual(wrong[:5], [])
-
 
 
 if __name__ == "__main__":

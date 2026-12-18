@@ -14,12 +14,12 @@ import re
 import statistics
 import sys
 import time
-import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 # Supports both `python3 scripts/schedule_archive.py` and `from scripts import schedule_archive`.
 try:
@@ -32,6 +32,22 @@ BASE_URL = "https://alttpr.racing/api/v1"
 SCHEDULE_DIRECTORY = "ladder-schedule"
 MODES_FILE = "modes.json"
 SEASON_FILE = re.compile(r"season-(\d+)\.json")
+SCHEDULE_TIMEZONE_NAME = "America/New_York"
+SCHEDULE_TIMEZONE = ZoneInfo(SCHEDULE_TIMEZONE_NAME)
+MODE_PATTERN = re.compile(
+    r"^\s*Step\s+Ladder\s+Series\s*-\s*\[([^\[\]]+)\]",
+    re.IGNORECASE,
+)
+PRESET_PATTERN = re.compile(
+    r"^\s*Step\s+Ladder\s+Series\s*-\s*\[[^\[\]]+\][ \t]*-[ \t]*([^\n]*)",
+    re.IGNORECASE,
+)
+# Some rooms put the seed link and hash on the first line, as "Preset owner/slug - URL - (hash)".
+PRESET_URL_TAIL = re.compile(r"(?:^|\s+)(?:-\s*)?https?://.*$")
+# A room slug such as "jem041/xkeydrophunt"; crystal settings such as "7/7" have no letters.
+PRESET_SLUG_TAIL = re.compile(r"\s+(?=[\w.-]*[A-Za-z])[\w.-]+/(?=[\w.-]*[A-Za-z])[\w.-]+$")
+GRAB_BAG_PATTERN = re.compile(r"Grab Bag\s*\(", re.IGNORECASE)
+EXCLUDED_MODES = {"ladder test", "ladder_test"}
 # alttpr.racing names no archetypes. Archetype 8 never became a race, and its Crosskeys
 # presets place it in entrance; the rest of the map is checked against the races they became.
 ARCHETYPE_CATEGORIES = {
@@ -66,32 +82,18 @@ class SyncResult:
     files_changed: int
 
 
-def _get_json_list(url: str, label: str) -> Any:
-    """Fetch one JSON body. The server labels JSON as text/html, so only the body is checked."""
-    body = race_archive._get_bytes(url, label, "application/json")
-    try:
-        return json.loads(body)
-    except json.JSONDecodeError as error:
-        raise race_archive.ArchiveError(f"{label} returned invalid JSON") from error
-
-
 def fetch_modes() -> Any:
-    return _get_json_list(f"{BASE_URL}/modes", "Modes")
+    return race_archive.get_json(f"{BASE_URL}/modes", "Modes", expect_object=False)
 
 
 def fetch_season(season: int) -> Any:
     """Fetch one season's schedule, returning None once the season does not exist (404)."""
-    try:
-        return _get_json_list(f"{BASE_URL}/schedule/{season}", f"Schedule season {season}")
-    except race_archive.ArchiveError as error:
-        cause = error.__cause__
-        if isinstance(cause, urllib.error.HTTPError) and cause.code == 404:
-            return None
-        raise
-
-
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+    return race_archive.get_json(
+        f"{BASE_URL}/schedule/{season}",
+        f"Schedule season {season}",
+        allow_404=True,
+        expect_object=False,
+    )
 
 
 def _list_of_objects(payload: Any, label: str) -> list[JsonObject]:
@@ -106,8 +108,8 @@ def _list_of_objects(payload: Any, label: str) -> list[JsonObject]:
 def validate_modes(payload: Any, label: str = "Modes") -> list[JsonObject]:
     for index, mode in enumerate(_list_of_objects(payload, label)):
         if (
-            not _is_int(mode.get("id"))
-            or not _is_int(mode.get("archetype"))
+            not race_archive.is_int(mode.get("id"))
+            or not race_archive.is_int(mode.get("archetype"))
             or not isinstance(mode.get("name"), str)
             or not isinstance(mode.get("active"), bool)
         ):
@@ -120,10 +122,10 @@ def validate_season(payload: Any, season: int, label: str | None = None) -> list
     for index, row in enumerate(_list_of_objects(payload, label)):
         time_value = row.get("time")
         if (
-            not _is_int(row.get("id"))
-            or not _is_int(row.get("season"))
-            or not _is_int(row.get("mode"))
-            or not (row.get("raceId") is None or _is_int(row.get("raceId")))
+            not race_archive.is_int(row.get("id"))
+            or not race_archive.is_int(row.get("season"))
+            or not race_archive.is_int(row.get("mode"))
+            or not (row.get("raceId") is None or race_archive.is_int(row.get("raceId")))
             or not isinstance(time_value, str)
             or not time_value.isascii()
             or not time_value.isdigit()
@@ -295,18 +297,14 @@ def _race_by_time(
 # Seasons ----------------------------------------------------------------------
 
 
-def season_starts(rows: list[JsonObject]) -> list[tuple[int, datetime]]:
-    """Return (season, start) for every season that has a start, in season order.
-
-    Season 1 starts at its first slot. Every later season starts at its first slot
-    after the middle of the season before it: the later of that season's start and
-    the median time of its slots. alttpr.racing files the odd slot under the wrong
-    season, far from that season's run, and this keeps such a slot from moving a
-    boundary. A season with no slot after that point has no start yet.
-    """
+def _grouped_slot_times(rows: list[JsonObject]) -> dict[int, list[datetime]]:
     times: dict[int, list[datetime]] = {}
     for row in rows:
         times.setdefault(row["season"], []).append(slot_time(row))
+    return times
+
+
+def _season_starts_from(times: dict[int, list[datetime]]) -> list[tuple[int, datetime]]:
     starts: list[tuple[int, datetime]] = []
     for season in sorted(times):
         ordered = sorted(times[season])
@@ -319,6 +317,18 @@ def season_starts(rows: list[JsonObject]) -> list[tuple[int, datetime]]:
         if later:
             starts.append((season, later[0]))
     return starts
+
+
+def season_starts(rows: list[JsonObject]) -> list[tuple[int, datetime]]:
+    """Return (season, start) for every season that has a start, in season order.
+
+    Season 1 starts at its first slot. Every later season starts at its first slot
+    after the middle of the season before it: the later of that season's start and
+    the median time of its slots. alttpr.racing files the odd slot under the wrong
+    season, far from that season's run, and this keeps such a slot from moving a
+    boundary. A season with no slot after that point has no start yet.
+    """
+    return _season_starts_from(_grouped_slot_times(rows))
 
 
 def _median_time(times: list[datetime]) -> datetime:
@@ -344,10 +354,8 @@ def season_spans(rows: list[JsonObject]) -> list[SeasonSpan]:
     slot filed under it from that start until the next season's start, or from that
     start on for the newest season, so a misfiled slot never moves an end.
     """
-    starts = season_starts(rows)
-    slots_by_season: dict[int, list[datetime]] = {}
-    for row in rows:
-        slots_by_season.setdefault(row["season"], []).append(slot_time(row))
+    slots_by_season = _grouped_slot_times(rows)
+    starts = _season_starts_from(slots_by_season)
     spans = []
     for index, (season, start) in enumerate(starts):
         following = starts[index + 1][1] if index + 1 < len(starts) else None
@@ -461,7 +469,7 @@ def sync(
         raise race_archive.ArchiveError(f"Schedule has more than {MAX_SEASONS} seasons")
 
     directory = archive_dir / SCHEDULE_DIRECTORY
-    fetched_at = race_archive._format_timestamp(now())
+    fetched_at = race_archive.format_timestamp(now())
     changed = _write_if_changed(
         directory / MODES_FILE, "modes", modes, _read_modes, fetched_at
     )
@@ -479,6 +487,119 @@ def sync(
         slots=sum(len(rows) for _, rows in seasons),
         files_changed=files_changed,
     )
+
+
+# Race classification ----------------------------------------------------------
+
+
+Classification = tuple[JsonObject | None, tuple[str, str] | None]
+
+
+def extract_mode(info: str) -> str:
+    match = MODE_PATTERN.search(info)
+    if not match:
+        return "unknown"
+    mode = match.group(1).strip().lower()
+    return mode or "unknown"
+
+
+def _collapse_grab_bag(preset: str) -> str:
+    """Drop the parenthesized option list after "Grab Bag", nesting included."""
+    match = GRAB_BAG_PATTERN.search(preset)
+    if not match:
+        return preset
+    depth = 1
+    end = match.end()
+    while end < len(preset) and depth:
+        depth += {"(": 1, ")": -1}.get(preset[end], 0)
+        end += 1
+    return f"{preset[: match.start()]}Grab Bag{preset[end:]}"
+
+
+def normalize_preset(text: str) -> str | None:
+    """Return a preset name with brackets as parentheses, whitespace collapsed and
+    the Grab Bag option list dropped, or None when nothing is left."""
+    preset = text.replace("[", "(").replace("]", ")")
+    preset = " ".join(preset.split())
+    preset = " ".join(_collapse_grab_bag(preset).split())
+    return preset or None
+
+
+def extract_preset(info: str) -> str | None:
+    """Return the normalized preset named after the mode on the first line."""
+    match = PRESET_PATTERN.search(info)
+    if not match:
+        return None
+    preset = match.group(1).strip()
+    if PRESET_URL_TAIL.search(preset):
+        preset = PRESET_SLUG_TAIL.sub("", PRESET_URL_TAIL.sub("", preset))
+    return normalize_preset(preset)
+
+
+def classify_race(
+    race: JsonObject, spans: list[SeasonSpan]
+) -> Classification:
+    """Return a race's mode and timing context, or the reason it is excluded.
+
+    `spans` are the seasons' spans (`season_spans`); a race that started in a break
+    between them is excluded.
+    """
+    status = race.get("status")
+    status_value = status.get("value") if isinstance(status, dict) else None
+    if status_value != "finished":
+        return None, ("status", str(status_value or "missing"))
+
+    try:
+        started_at = race_archive.parse_timestamp(race.get("started_at"), "started_at")
+    except (TypeError, ValueError):
+        return None, ("invalid", "invalid_started_at")
+
+    local_started_at = started_at.astimezone(SCHEDULE_TIMEZONE)
+
+    entrants_count = race.get("entrants_count")
+    if not race_archive.is_int(entrants_count) or entrants_count < 0:
+        return None, ("invalid", "invalid_entrants_count")
+
+    info = race.get("info")
+    if not isinstance(info, str):
+        return None, ("invalid", "invalid_info")
+
+    mode = extract_mode(info)
+    if mode in EXCLUDED_MODES:
+        return None, ("mode", mode)
+
+    if in_season_break(started_at, spans):
+        return None, ("season_break", "season_break")
+
+    return {
+        "race": race,
+        "started_at": started_at,
+        "local_started_at": local_started_at,
+        "entrants_count": entrants_count,
+        "mode": mode,
+        "preset": extract_preset(info),
+    }, None
+
+
+def classify_races(races: list[JsonObject], spans: list[SeasonSpan]) -> list[Classification]:
+    """Return `classify_race` for every race, in order, so one build classifies each race once."""
+    return [classify_race(race, spans) for race in races]
+
+
+def included_envelopes(envelopes: list[JsonObject], spans: list[SeasonSpan]) -> list[JsonObject]:
+    """Return the archive envelopes whose races pass the dashboard filters."""
+    return [
+        envelope
+        for envelope, (context, _reason) in zip(
+            envelopes, classify_races([envelope["race"] for envelope in envelopes], spans), strict=True
+        )
+        if context is not None
+    ]
+
+
+def included_race_contexts(races: list[JsonObject], spans: list[SeasonSpan]) -> list[JsonObject]:
+    """Return the context for every race that passes the dashboard filters."""
+    return [context for context, _reason in classify_races(races, spans) if context is not None]
 
 
 def parse_args() -> argparse.Namespace:

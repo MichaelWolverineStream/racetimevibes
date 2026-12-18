@@ -1,11 +1,9 @@
 import copy
-import json
-import tempfile
 import unittest
 from datetime import UTC, datetime
-from pathlib import Path
 
-from scripts import race_overrides, schedule_archive, season_ratings
+from scripts import overrides, schedule_archive, season_ratings
+from tests import fixtures
 
 
 SPANS = [
@@ -68,36 +66,31 @@ def results(envelope_):
     ]
 
 
-class LoadTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.path = Path(temp.name) / "race-overrides.json"
-
-    def write(self, body):
-        self.path.write_text(body if isinstance(body, str) else json.dumps(body), encoding="utf-8")
-        return self.path
+class LoadTests(fixtures.JsonFileTestCase):
+    FILENAME = "race-overrides.json"
+    LOADER = staticmethod(overrides.load_race_overrides)
+    ERROR = overrides.RaceOverridesError
 
     def test_a_valid_file_loads_in_file_order(self):
         body = valid(entry(racer="bbb"), entry(), entry(season=10))
         self.assertEqual(
-            race_overrides.load(self.write(body)),
+            overrides.load_race_overrides(self.write(body)),
             [
-                race_overrides.Disqualification("bbb", 11),
-                race_overrides.Disqualification("aaa", 11),
-                race_overrides.Disqualification("aaa", 10),
+                overrides.Disqualification("bbb", 11),
+                overrides.Disqualification("aaa", 11),
+                overrides.Disqualification("aaa", 10),
             ],
         )
 
     def test_no_disqualifications_is_valid(self):
-        self.assertEqual(race_overrides.load(self.write(valid() | {"disqualifications": []})), [])
+        self.assertEqual(overrides.load_race_overrides(self.write(valid() | {"disqualifications": []})), [])
 
     def test_the_committed_file_loads(self):
-        self.assertIsInstance(race_overrides.load(), list)
+        self.assertIsInstance(overrides.load_race_overrides(), list)
 
     def test_a_missing_file_is_rejected(self):
-        with self.assertRaisesRegex(race_overrides.RaceOverridesError, "race-overrides.json.*missing"):
-            race_overrides.load(self.path)
+        with self.assertRaisesRegex(overrides.RaceOverridesError, "race-overrides.json.*missing"):
+            overrides.load_race_overrides(self.path)
 
     def test_a_file_breaking_a_rule_is_rejected_naming_the_problem(self):
         cases = [
@@ -121,14 +114,14 @@ class LoadTests(unittest.TestCase):
         ]
         for body, pattern in cases:
             with self.subTest(pattern=pattern, body=body):
-                with self.assertRaisesRegex(race_overrides.RaceOverridesError, f"race-overrides.json.*{pattern}"):
-                    race_overrides.load(self.write(body))
+                with self.assertRaisesRegex(overrides.RaceOverridesError, f"race-overrides.json.*{pattern}"):
+                    overrides.load_race_overrides(self.write(body))
 
 
 class ApplyTests(unittest.TestCase):
     def apply(self, envelopes, *pairs, ledgers=None):
-        disqualifications = [race_overrides.Disqualification(racer, season) for racer, season in pairs]
-        return race_overrides.apply(envelopes, disqualifications, SPANS, ledgers or {})
+        disqualifications = [overrides.Disqualification(racer, season) for racer, season in pairs]
+        return overrides.apply_race_overrides(envelopes, disqualifications, SPANS, ledgers or {})
 
     def test_a_disqualified_racer_is_treated_as_racetime_gg_disqualifies(self):
         race = envelope(
@@ -151,7 +144,7 @@ class ApplyTests(unittest.TestCase):
             [("ana", "done", 1), ("cid", "done", 2), ("dan", "done", 2), ("eve", "dnf", None), ("ben", "dq", None)],
         )
         banned = changed["race"]["entrants"][-1]
-        self.assertEqual(banned["status"], race_overrides.DQ_STATUS)
+        self.assertEqual(banned["status"], overrides.DQ_STATUS)
         # Everything else about the entry stays, finish time included, as on racetime.gg.
         original = race["race"]["entrants"][1]
         self.assertEqual(banned | {"status": original["status"], "place": original["place"]}, original)
@@ -181,12 +174,12 @@ class ApplyTests(unittest.TestCase):
 
     def test_a_season_without_a_schedule_is_refused(self):
         race = envelope("kept-race-1001", 3, [entrant("ben", place=1)])
-        with self.assertRaisesRegex(race_overrides.RaceOverridesError, "ben in season 3: the season has no schedule"):
+        with self.assertRaisesRegex(overrides.RaceOverridesError, "ben in season 3: the season has no schedule"):
             self.apply([race], ("ben", 3))
 
     def test_a_racer_no_race_of_the_season_has_is_refused(self):
         race = envelope("kept-race-1001", 3, [entrant("ben", place=1)])
-        with self.assertRaisesRegex(race_overrides.RaceOverridesError, "ben in season 2: no race of the season has"):
+        with self.assertRaisesRegex(overrides.RaceOverridesError, "ben in season 2: no race of the season has"):
             self.apply([race], ("ben", 2))
 
     def test_a_locked_season_keeps_the_disqualifications_it_was_locked_with(self):
@@ -199,7 +192,7 @@ class ApplyTests(unittest.TestCase):
         for label, locked, pairs in refused:
             with self.subTest(label):
                 with self.assertRaisesRegex(
-                    race_overrides.RaceOverridesError, "season 1 is locked.*season-ratings/season-1.json"
+                    overrides.RaceOverridesError, "season 1 is locked.*season-ratings/season-1.json"
                 ):
                     self.apply([race], *pairs, ledgers={1: locked})
         [changed] = self.apply([race], ("ben", 1), ledgers={1: ledger(1, ["ben"])})

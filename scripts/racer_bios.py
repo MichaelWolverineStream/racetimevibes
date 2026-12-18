@@ -4,11 +4,9 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 import time
-import urllib.error
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -142,14 +140,7 @@ def load_racer_bios(
     `since` may be None only when `earlier` is empty.
     """
     path = archive_dir / RACER_BIOS_FILE
-    if not path.exists():
-        return {}
-    try:
-        bios = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise race_archive.ArchiveError(f"{path} is not valid JSON") from error
-    if not isinstance(bios, dict):
-        raise race_archive.ArchiveError(f"{path} is not a map of user IDs to bios")
+    bios = race_archive.read_json_map(path, "a map of user IDs to bios")
     return {user_id: _validated_entry(entry, path) for user_id, entry in bios.items()}
 
 
@@ -164,22 +155,14 @@ def racers_to_check(
     after their profile was last fetched. `spans` are the schedule's season spans; a race
     in a season break is not an included race.
     """
-    # build_stats imports modules that import this one, so import it at call time.
-    try:
-        from scripts import build_stats
-    except ImportError:
-        import build_stats
-
     latest: dict[str, datetime] = {}
-    for envelope in build_stats.included_envelopes(envelopes, spans):
+    for envelope in schedule_archive.included_envelopes(envelopes, spans):
         race = envelope["race"]
-        completed = race_archive._completion_time(race)
+        completed = race_archive.completion_time(race)
         for entrant in race.get("entrants") or []:
-            user = entrant.get("user") if isinstance(entrant, dict) else None
-            user_id = user.get("id") if isinstance(user, dict) else None
-            if isinstance(user_id, str) and user_id:
-                if user_id not in latest or completed > latest[user_id]:
-                    latest[user_id] = completed
+            user_id = race_archive.entrant_user_id(entrant)
+            if user_id and (user_id not in latest or completed > latest[user_id]):
+                latest[user_id] = completed
 
     return sorted(
         user_id
@@ -191,29 +174,17 @@ def racers_to_check(
 
 def fetch_profile(url: str) -> bytes | None:
     """Fetch a profile page, returning None if the profile is hidden or deleted (404)."""
-    try:
-        return race_archive._get_bytes(
-            url, f"Profile {url}", "text/html", limit=MAX_PROFILE_BYTES
-        )
-    except race_archive.ArchiveError as error:
-        cause = error.__cause__
-        if isinstance(cause, urllib.error.HTTPError) and cause.code == 404:
-            return None
-        raise
+    return race_archive.get_bytes(
+        url, f"Profile {url}", "text/html", limit=MAX_PROFILE_BYTES, allow_404=True
+    )
 
 
-def sync(
+def _run_sync(
     archive_dir: Path = race_archive.ARCHIVE_DIR,
     *,
     loader: Loader | None = None,
     clock: Callable[[], datetime] | None = None,
-) -> dict[str, Any]:
-    """Fetch the profile of every racer who raced since their bio was last checked.
-
-    A profile that fails to load or parse keeps its old entry, so it is due again on the
-    next run. After MAX_CONSECUTIVE_FAILURES failures in a row the run stops early.
-    Returns the counts of racers due, checked and failed, and whether the run stopped.
-    """
+) -> tuple[dict[str, Any], dict[str, list]]:
     load = loader or fetch_profile
     now = clock or (lambda: datetime.now(UTC))
     bios = load_racer_bios(archive_dir)
@@ -254,7 +225,7 @@ def sync(
             continue
 
         consecutive = 0
-        now_text = race_archive._format_timestamp(now())
+        now_text = race_archive.format_timestamp(now())
         old = bios.get(user_id)
         if old is None:
             bios[user_id] = [bio, now_text, now_text, []]
@@ -268,7 +239,23 @@ def sync(
         race_archive.write_json_atomic(
             dict(sorted(bios.items())), archive_dir / RACER_BIOS_FILE
         )
-    return {"due": len(due), "checked": checked, "failed": failed, "stopped": stopped}
+    return {"due": len(due), "checked": checked, "failed": failed, "stopped": stopped}, bios
+
+
+def sync(
+    archive_dir: Path = race_archive.ARCHIVE_DIR,
+    *,
+    loader: Loader | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    """Fetch the profile of every racer who raced since their bio was last checked.
+
+    A profile that fails to load or parse keeps its old entry, so it is due again on the
+    next run. After MAX_CONSECUTIVE_FAILURES failures in a row the run stops early.
+    Returns the counts of racers due, checked and failed, and whether the run stopped.
+    """
+    summary, _bios = _run_sync(archive_dir, loader=loader, clock=clock)
+    return summary
 
 
 def parse_args() -> argparse.Namespace:
@@ -285,8 +272,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
-        summary = sync(args.archive)
-        bios = load_racer_bios(args.archive)
+        summary, bios = _run_sync(args.archive)
     except race_archive.ArchiveError as error:
         print(f"Bio sync failed: {error}", file=sys.stderr)
         return 1

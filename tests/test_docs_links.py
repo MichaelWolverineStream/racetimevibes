@@ -12,6 +12,12 @@ HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 INLINE_CODE = re.compile(r"(`+)(.+?)\1")
 LINK = re.compile(r"\[(?:[^\]\[]|\[[^\]]*\])*\]\(\s*<?([^)\s>]*)>?(?:\s+\"[^\"]*\")?\s*\)")
 EXTERNAL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)")
+REPO_PATH = re.compile(
+    r"^(?:\.github/workflows/[\w.-]+\.ya?ml"
+    r"|\.claude/(?:rules|skills)/[\w./-]+\.md"
+    r"|(?:scripts|tests|docs|site)/[\w./-]+\.(?:py|md|js|css|html|json|webp|png|woff2))$"
+)
+FRONTMATTER_PATH = re.compile(r'^\s*-\s*"([^"*?\[\]{}]+)"\s*$')
 
 
 def doc_files():
@@ -88,6 +94,35 @@ def broken_links(files, root):
     return problems
 
 
+def broken_code_paths(files, root):
+    """Return (file, line, target, reason) for backticked or frontmatter repo paths that do not exist."""
+    problems = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        frontmatter_end = 0
+        if lines and lines[0].strip() == "---":
+            for idx in range(1, len(lines)):
+                if lines[idx].strip() == "---":
+                    frontmatter_end = idx + 1
+                    break
+            for number in range(2, frontmatter_end):
+                match = FRONTMATTER_PATH.match(lines[number - 1])
+                if match:
+                    target = match.group(1)
+                    if REPO_PATH.match(target) and not (root / target).exists():
+                        problems.append((path.relative_to(root), number, target, "no such file"))
+        for number, line in lines_outside_code(text):
+            if number <= frontmatter_end:
+                continue
+            for match in INLINE_CODE.finditer(line):
+                for token in match.group(2).split():
+                    cleaned = token.strip(".,:;()\"'")
+                    if REPO_PATH.match(cleaned) and not (root / cleaned).exists():
+                        problems.append((path.relative_to(root), number, cleaned, "no such file"))
+    return problems
+
+
 class DocsLinkTests(unittest.TestCase):
     def test_every_relative_markdown_link_resolves_to_a_file_and_heading(self):
         files = doc_files()
@@ -95,6 +130,13 @@ class DocsLinkTests(unittest.TestCase):
         for file, number, target, reason in broken_links(files, ROOT):
             with self.subTest(file=str(file), line=number, target=target):
                 self.fail(f"{file}:{number} links {target}: {reason}")
+
+    def test_every_backticked_and_frontmatter_repo_path_exists(self):
+        files = doc_files()
+        self.assertTrue(files, "no documentation files found")
+        for file, number, target, reason in broken_code_paths(files, ROOT):
+            with self.subTest(file=str(file), line=number, target=target):
+                self.fail(f"{file}:{number} references {target}: {reason}")
 
 
 class LinkCheckerTests(unittest.TestCase):
@@ -130,6 +172,20 @@ class LinkCheckerTests(unittest.TestCase):
             "```\n[x](gone.md)\n```\n`[y](gone.md)` [web](https://example.com/x) [mail](mailto:a@b.c)\n",
         )
         self.assertEqual(broken_links([page], self.root), [])
+
+    def test_broken_code_paths_catches_missing_backticked_and_frontmatter_paths(self):
+        self.write("scripts/real.py", "")
+        page = self.write(
+            ".claude/rules/sample.md",
+            '---\npaths:\n  - "scripts/real.py"\n  - "scripts/gone.py"\n  - "scripts/*.py"\n---\n'
+            "Use `python3 scripts/real.py` and `scripts/missing.py`.\n"
+            "```\n`scripts/in_fence.py`\n```\n",
+        )
+        problems = broken_code_paths([page], self.root)
+        self.assertEqual(
+            [(p[1], p[2], p[3]) for p in problems],
+            [(4, "scripts/gone.py", "no such file"), (7, "scripts/missing.py", "no such file")],
+        )
 
 
 if __name__ == "__main__":

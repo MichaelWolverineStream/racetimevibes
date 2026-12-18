@@ -1,59 +1,63 @@
 #!/usr/bin/env python3
-"""Convert badge art to the site standard: 128x128 transparent WebP plus a still."""
+"""Convert badge art to the site standard: 128x128 transparent WebP (plus a still if animated)."""
 
 from __future__ import annotations
 
 import argparse
 import shutil
-import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+# Supports both `python3 scripts/badge_images.py` and `from scripts import badge_images`.
+try:
+    from scripts import avatar_mirror
+except ImportError:
+    import avatar_mirror
 
 
 DEFAULT_OUT_DIR = Path(__file__).resolve().parents[1] / "site" / "assets" / "badges"
 SIZE = 128
 SVG_DENSITY = 1152
 SMOOTH_QUALITY = 90
-ANIMATION_FLAG = 0x02
+ANIMATED_QUALITY = 80
+LOSSLESS_OPTIONS = ["-define", "webp:lossless=true", "-define", "webp:method=6"]
 
 
 class BadgeImageError(RuntimeError):
     """Raised when a badge image cannot be read or converted."""
 
 
-def read_webp(path: Path) -> tuple[int, int, bool, int | None]:
-    """Return (width, height, animated, loop count) from a WebP's headers."""
-    data = path.read_bytes()
-    if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-        raise BadgeImageError(f"{path.name} is not a WebP")
-    kind = data[12:16]
-    if kind == b"VP8 ":
-        width, height = struct.unpack("<HH", data[26:30])
-        return width & 0x3FFF, height & 0x3FFF, False, None
-    if kind == b"VP8L":
-        bits = int.from_bytes(data[21:25], "little")
-        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, False, None
-    if kind != b"VP8X":
-        raise BadgeImageError(f"{path.name} has unknown chunk {kind!r}")
-    width = int.from_bytes(data[24:27], "little") + 1
-    height = int.from_bytes(data[27:30], "little") + 1
-    if not data[20] & ANIMATION_FLAG:
-        return width, height, False, None
-    anim = data.index(b"ANIM")
-    return width, height, True, struct.unpack("<H", data[anim + 12 : anim + 14])[0]
+def read_webp(path: Path) -> avatar_mirror.WebpInfo:
+    """Return WebP header metadata for `path`, raising BadgeImageError if unreadable."""
+    try:
+        return avatar_mirror.webp_info(path.read_bytes())
+    except (OSError, ValueError) as error:
+        raise BadgeImageError(f"{path.name}: {error}") from error
 
 
 def is_standard_webp(path: Path) -> bool:
     """True for a WebP on a 128x128 canvas that is static or loops forever."""
-    width, height, animated, loop = read_webp(path)
-    return (width, height) == (SIZE, SIZE) and (not animated or loop == 0)
+    info = read_webp(path)
+    return (info.width, info.height) == (SIZE, SIZE) and (not info.animated or info.loop == 0)
+
+
+def _lossy_options(quality: int) -> list[str]:
+    return [
+        "-quality",
+        str(quality),
+        "-define",
+        "webp:method=6",
+        "-define",
+        "webp:use-sharp-yuv=true",
+    ]
 
 
 def encode_options(source: Path, pixel_art: bool) -> list[str]:
     """Return the resize and encoder options for the chosen treatment."""
     if source.suffix.lower() == ".svg":
-        return ["-filter", "Lanczos", "-resize", f"{SIZE}x{SIZE}", "-define", "webp:lossless=true"]
+        return ["-filter", "Lanczos", "-resize", f"{SIZE}x{SIZE}", *LOSSLESS_OPTIONS]
     if pixel_art:
         data = subprocess.run(
             ["magick", "identify", "-format", "%w %h\n", f"{source}[0]"],
@@ -63,9 +67,9 @@ def encode_options(source: Path, pixel_art: bool) -> list[str]:
         return [
             "-filter", "point", "-resize", f"{factor * 100}%",
             "-filter", "Lanczos", "-resize", f"{SIZE}x{SIZE}",
-            "-define", "webp:lossless=true",
+            *LOSSLESS_OPTIONS,
         ]
-    return ["-filter", "Lanczos", "-resize", f"{SIZE}x{SIZE}", "-quality", str(SMOOTH_QUALITY)]
+    return ["-filter", "Lanczos", "-resize", f"{SIZE}x{SIZE}", *_lossy_options(SMOOTH_QUALITY)]
 
 
 def convert(source: Path, target: Path, options: list[str], frame: int | None) -> None:
@@ -85,7 +89,25 @@ def convert(source: Path, target: Path, options: list[str], frame: int | None) -
         raise BadgeImageError(f"magick failed for {source}: {result.stderr.strip()}")
 
 
-def convert_badge(source: Path, badge_id: str, out_dir: Path, pixel_art: bool, still_frame: int) -> None:
+def _write_smallest_still(
+    main_path: Path, still_path: Path, still_frame: int, *, pixel_art: bool
+) -> None:
+    """Write the still frame of an animated badge, keeping pixel art lossless."""
+    is_lossless_source = pixel_art or (b"VP8L" in main_path.read_bytes() and b"VP8 " not in main_path.read_bytes())
+    if is_lossless_source:
+        convert(main_path, still_path, LOSSLESS_OPTIONS, still_frame)
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        lossy = Path(directory) / "lossy.webp"
+        lossless = Path(directory) / "lossless.webp"
+        convert(main_path, lossy, _lossy_options(SMOOTH_QUALITY), still_frame)
+        convert(main_path, lossless, LOSSLESS_OPTIONS, still_frame)
+        chosen = lossy if lossy.stat().st_size <= lossless.stat().st_size else lossless
+        shutil.copyfile(chosen, still_path)
+
+
+def convert_badge(source: Path, badge_id: str, out_dir: Path, pixel_art: bool, still_frame: int) -> bool:
+    """Convert `source` into `out_dir`; return True when a separate `-still.webp` was written."""
     main_path = out_dir / f"{badge_id}.webp"
     still_path = out_dir / f"{badge_id}-still.webp"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -94,10 +116,12 @@ def convert_badge(source: Path, badge_id: str, out_dir: Path, pixel_art: bool, s
         shutil.copyfile(source, main_path)
     else:
         convert(source, main_path, options, None)
-    if read_webp(main_path)[2]:
-        convert(main_path, still_path, ["-define", "webp:lossless=true"], still_frame)
-    else:
-        shutil.copyfile(main_path, still_path)
+    if read_webp(main_path).animated:
+        _write_smallest_still(main_path, still_path, still_frame, pixel_art=pixel_art)
+        return True
+    if still_path.exists():
+        still_path.unlink()
+    return False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -115,11 +139,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: source not found: {args.source}", file=sys.stderr)
         return 1
     try:
-        convert_badge(args.source, args.badge_id, args.out_dir, args.pixel_art, args.still_frame)
+        animated = convert_badge(args.source, args.badge_id, args.out_dir, args.pixel_art, args.still_frame)
     except (BadgeImageError, subprocess.CalledProcessError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    print(f"wrote {args.out_dir / args.badge_id}.webp and -still.webp")
+    suffix = " and -still.webp" if animated else ""
+    print(f"wrote {args.out_dir / args.badge_id}.webp{suffix}")
     return 0
 
 

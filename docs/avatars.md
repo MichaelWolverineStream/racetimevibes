@@ -9,13 +9,13 @@
 `avatar_mirror.py` makes `site/avatars/` hold exactly the files `participants.json` names, so the page serves every avatar from its own origin.
 
 - For each racer it works out the URL behind the published file name from `archive/`.
-- It downloads a racetime.gg avatar only when the directory is missing either of its two files, pausing 0.2 seconds between requests. A normal run makes no requests; the first run makes one per racer with an avatar.
+- It downloads a racetime.gg avatar only when `<hash>.webp` is missing from `site/avatars/`, pausing 0.2 seconds between requests. A normal run makes no requests; the first run makes one per racer with an avatar.
 - It checks each download before converting it: the first bytes must match a PNG, JPEG, GIF or WebP image that agrees with the file extension, and the file must be at most 2,000,000 bytes.
-- It converts every upload to WebP, whatever its source format, and writes two files per racetime.gg avatar:
+- It converts every upload to WebP, whatever its source format, and writes one or two files per racetime.gg avatar:
   - `<hash>.webp`, at most 128 px. That is twice the largest normal display, the 64 px racer-page avatar, so it stays sharp on 2× screens. Every normal use loads it.
-  - `<hash>-256.webp`, at most 256 px. That is twice the face-off's 128 px avatar. Only the face-off loads it, through `UI.avatar(..., { faceoff: true })` in `bigAvatar` (`faceoff.js`).
-  - `participants.json` names only the first file. The page derives the second by inserting `-256` before the extension. `FACEOFF_AVATAR_SUFFIX` in `ui.js` must match `FACEOFF_SUFFIX` in `avatar_mirror.py`, and a test compares them.
-- It deletes every file or symlink in `site/avatars/` that is not a name `participants.json` gives, the `-256` copy of a racetime.gg name, or a Pokémon copy, so a racer's old picture goes when a new one arrives.
+  - `<hash>-256.webp`, at most 256 px, written only when its bytes differ from `<hash>.webp` (for instance, an upload of 128 px or less gives identical bytes, so no duplicate file is stored). That is twice the face-off's 128 px avatar.
+  - `avatar_mirror.py` also writes `site/data/avatars-256.json`, a sorted JSON array of the `<hash>.webp` file names that have a `-256.webp` copy, and deletes any existing `-256.webp` that is byte-identical to its `<hash>.webp`. `ui.js` loads that manifest lazily on the first Face Off avatar render and requests `<hash>-256.webp` only for listed names, falling back to `<hash>.webp` otherwise. `FACEOFF_AVATAR_SUFFIX` in `ui.js` must match `FACEOFF_SUFFIX` in `avatar_mirror.py`, and a test compares them.
+- It deletes every file or symlink in `site/avatars/` that is not a name `participants.json` gives, a distinct `-256` copy of a racetime.gg name, or a Pokémon copy, so a racer's old picture goes when a new one arrives.
 - It copies a Pokémon avatar from `assets/pokemon/` instead, with no request (see [Pokémon avatars](#pokémon-avatars)). The sprite `pokemon-201-b.png` comes from `201-b.png`. A file is copied only if the directory is missing it or holds a copy that differs from the sprite, and only if the sprite is a PNG image. A local read is cheap, so every run compares the copies, and a replaced sprite reaches `site/avatars/` on the next run. A Pokémon avatar is a 256 px palette PNG, so it stays one byte copy that every use loads, the face-off included. `ui.js` tells it apart by `POKEMON_AVATAR_PREFIX`, which must match `AVATAR_PREFIX` in `pokemon_avatars.py`.
 - A download, check or conversion that fails prints a `Warning:` line and the run continues; the avatar counts as failed and is tried again on the next run, and meanwhile the page shows the racer's monogram. A sprite that cannot be read or is not a PNG fails the same way.
 - `--pending` prints how many racetime.gg avatars a run would download and does nothing else. It exits with 1 on unreadable or stale input, as a run does.
@@ -28,7 +28,7 @@
 1. It reads the source with an explicit coder chosen from the URL's extension (`png:`, `jpeg:`, `gif:` or `webp:`), so ImageMagick never guesses the format.
 2. It coalesces animations and turns the image upright by its EXIF orientation.
 3. It crops the centre to a square of the shorter side, which is what the page's `object-fit: cover` and the share card's crop show anyway.
-4. It shrinks the square to at most 128 px and at most 256 px, and never enlarges it. An upload of 128 px or less gives two files of the same size, and a square no larger than a cap keeps its exact pixels.
+4. It shrinks the square to at most 128 px and at most 256 px, and never enlarges it. An upload of 128 px or less gives identical bytes at both caps, so only `<hash>.webp` is written, and a square no larger than a cap keeps its exact pixels.
    - A square it shrinks gets a light unsharp mask on its colour channels (`SHARPEN`, `-unsharp 0x0.5+0.5+0`). Resizing alone came out 13–22% softer than Chrome's own downscale of the upload, measured as edge contrast on 12 large uploads, and the mask brings that to within about 5% on average.
 5. It removes every embedded profile but the ICC colour profile, so EXIF, XMP and 8BIM go. That holds for an sRGB source, as every current upload is. Any other source, such as a CMYK or gray one, is converted to sRGB and loses every profile, so no CMYK or gray profile is left on RGB pixels.
 6. Each file is the smaller of a lossy WebP at quality 90 (`WEBP_QUALITY`, with sharp YUV) and a lossless WebP, so flat pixel art usually stays exact.

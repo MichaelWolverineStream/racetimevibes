@@ -5,24 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#12634a">
     <meta name="description" content="Stats don't lie - but chickens might.">
-    <meta name="app-version" content="10b87f783597">
+    <meta name="app-version" content="3ea3ef1c3a33">
     <link rel="icon" href="assets/alttpr-ladder.png" type="image/png">
     <link rel="preload" href="assets/fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="assets/fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
-    <script src="theme.js?v=10b87f783597"></script>
-    <link rel="stylesheet" href="styles.css?v=10b87f783597">
-    <link rel="stylesheet" href="ui.css?v=10b87f783597">
-    <link rel="stylesheet" href="feed.css?v=10b87f783597">
-    <link rel="stylesheet" href="top-rated.css?v=10b87f783597">
-    <link rel="stylesheet" href="upcoming.css?v=10b87f783597">
-    <link rel="stylesheet" href="pool-room.css?v=10b87f783597">
-    <link rel="stylesheet" href="records.css?v=10b87f783597">
-    <link rel="stylesheet" href="presets.css?v=10b87f783597">
-    <link rel="stylesheet" href="racer-extras.css?v=10b87f783597">
-    <link rel="stylesheet" href="share-card.css?v=10b87f783597">
-    <link rel="stylesheet" href="faceoff.css?v=10b87f783597">
-    <link rel="stylesheet" href="inspect.css?v=10b87f783597">
-    <link rel="stylesheet" href="easter-eggs.css?v=10b87f783597">
+    <link rel="preload" href="assets/fonts/barlow-700.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="assets/fonts/barlow-800.woff2" as="font" type="font/woff2" crossorigin>
+    <script src="theme.js?v=3ea3ef1c3a33"></script>
+    <link rel="stylesheet" href="styles.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="ui.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="feed.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="banners.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="pool-room.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="presets.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="racer-extras.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="share-card.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="faceoff.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="inspect.css?v=3ea3ef1c3a33">
+    <link rel="stylesheet" href="easter-eggs.css?v=3ea3ef1c3a33">
     <title>ALTTPR Step Ladder Racer Dashboard</title>
   </head>
   <body>
@@ -40,7 +40,7 @@
         </a>
         <div class="title-block">
           <p class="kicker">Stepladder results</p>
-          <h1><a class="title-block__link" href="https://alttpr.racing/" target="_blank" rel="noreferrer">Climbers</a></h1>
+          <h1><a class="title-block__link" href="https://alttpr.racing/" target="_blank" rel="noopener noreferrer">Climbers</a></h1>
           <p class="lede">Stats don't lie.</p>
           <p class="title-block__snapshot">Data snapshot: <time id="generated-at">loading</time></p>
         </div>
@@ -272,7 +272,7 @@
             <h3>Weekday and start hour</h3>
             <p><span class="heatmap-key heatmap-key--prime"></span>Primetime <span class="heatmap-key heatmap-key--normal"></span>Normal <span class="heatmap-key heatmap-key--quiet"></span>Quiet <span class="heatmap-key heatmap-key--unbanded"></span>Fewer than 5 scheduled races</p>
           </div>
-          <div id="primetime-heatmap" class="heatmap-host" aria-live="polite"></div>
+          <div id="primetime-heatmap" class="heatmap-host"></div>
         </article>
 
         <article id="participation" class="chart-panel chart-panel--participation" style="--i: 1">
@@ -285,70 +285,11 @@
           </header>
           <section class="participation-group" aria-labelledby="participation-racers-title">
             <h3 id="participation-racers-title" class="participation-group__title">Racers</h3>
-            <div class="participation-grid">
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Active racers per week</h4>
-                  <p>Average week, partial weeks included</p>
-                </div>
-                <div id="participation-reach-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Returning racers</h4>
-                  <p>Share of last season's racers</p>
-                </div>
-                <div id="participation-returning-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Race entries per day</h4>
-                  <p>Per scheduled day</p>
-                </div>
-                <div id="participation-entries-day-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Race entries</h4>
-                  <p>Total per season</p>
-                </div>
-                <div id="participation-entries-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-            </div>
+            <div id="participation-racers-grid" class="participation-grid"></div>
           </section>
           <section class="participation-group" aria-labelledby="participation-races-title">
             <h3 id="participation-races-title" class="participation-group__title">Races</h3>
-            <div class="participation-grid">
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Races fired per day</h4>
-                  <p>Per scheduled day</p>
-                </div>
-                <div id="participation-fired-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Races that started</h4>
-                  <p>Share of scheduled races</p>
-                </div>
-                <div id="participation-started-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Racers per fired race</h4>
-                  <p>Average field size</p>
-                </div>
-                <div id="participation-field-size-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-              <!-- The 4 in "4+ racers" must match REAL_FIELD_MIN in scripts/build_stats.py and site/app.js. -->
-              <div>
-                <div class="heatmap-heading">
-                  <h4>Races with 4+ racers</h4>
-                  <p>Share of scheduled races</p>
-                </div>
-                <div id="participation-fields-chart" class="chart-host" aria-live="polite"></div>
-              </div>
-            </div>
+            <div id="participation-races-grid" class="participation-grid"></div>
           </section>
           <details class="data-details">
             <summary>View racer values by season</summary>
@@ -412,14 +353,14 @@
             </div>
             <p><span class="line-key line-key--start"></span>Starting rating</p>
           </div>
-          <div id="player-rating-chart" class="chart-host chart-host--scatter step-chart-host" aria-live="polite"></div>
+          <div id="player-rating-chart" class="chart-host chart-host--scatter step-chart-host"></div>
           <section class="player-charts" aria-labelledby="player-finish-title">
             <div class="heatmap-heading">
               <h3 id="player-finish-title">Finish times</h3>
               <p class="violin-legend"><span class="racer-key"></span><span id="player-legend-name">This racer</span> <span class="line-key"></span>Median <span class="line-key line-key--gold"></span>Gold median</p>
             </div>
             <p id="player-violin-note" class="chart-note" hidden></p>
-            <div id="player-violin-chart" class="chart-host chart-host--violin" aria-live="polite"></div>
+            <div id="player-violin-chart" class="chart-host chart-host--violin"></div>
             <div class="heatmap-heading">
               <h3>Their presets</h3>
               <p>Their own results, not the field's</p>
@@ -472,8 +413,8 @@
       <p>Every archived finished race. Upcoming and latest race times show in your device's time zone; everything else uses America/New_York wall-clock time.</p>
       <div class="footer-meta">
         <p class="footer-credit">Built by StructuralMike</p>
-        <a href="https://racetime.gg/alttpr-ladder/races/data" target="_blank" rel="noreferrer">API source</a>
-        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">Twemoji (CC-BY 4.0)</a>
+        <a href="https://racetime.gg/alttpr-ladder/races/data" target="_blank" rel="noopener noreferrer">API source</a>
+        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Twemoji (CC-BY 4.0)</a>
         <a
           class="easter-egg"
           href="https://www.youtube.com/watch?v=msSc7Mv0QHY"
@@ -485,23 +426,20 @@
     </footer>
 
     <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
-    <script src="app.js?v=10b87f783597" defer></script>
-    <script src="racer-charts.js?v=10b87f783597" defer></script>
-    <script src="store.js?v=10b87f783597" defer></script>
-    <script src="ui.js?v=10b87f783597" defer></script>
-    <script src="top-rated.js?v=10b87f783597" defer></script>
-    <script src="upcoming.js?v=10b87f783597" defer></script>
-    <script src="feed.js?v=10b87f783597" defer></script>
-    <script src="pool-room.js?v=10b87f783597" defer></script>
-    <script src="records.js?v=10b87f783597" defer></script>
-    <script src="presets.js?v=10b87f783597" defer></script>
-    <script src="racer-extras.js?v=10b87f783597" defer></script>
-    <script src="share-card.js?v=10b87f783597" defer></script>
-    <script src="faceoff.js?v=10b87f783597" defer></script>
-    <script src="easter-eggs.js?v=10b87f783597" defer></script>
-    <script src="inspect.js?v=10b87f783597" defer></script>
-    <script src="leaderboard.js?v=10b87f783597" defer></script>
-    <script src="version-check.js?v=10b87f783597" defer></script>
-    <script src="visitor-counter.js?v=10b87f783597" defer></script>
+    <script src="app.js?v=3ea3ef1c3a33" defer></script>
+    <script src="racer-charts.js?v=3ea3ef1c3a33" defer></script>
+    <script src="store.js?v=3ea3ef1c3a33" defer></script>
+    <script src="ui.js?v=3ea3ef1c3a33" defer></script>
+    <script src="banners.js?v=3ea3ef1c3a33" defer></script>
+    <script src="feed.js?v=3ea3ef1c3a33" defer></script>
+    <script src="pool-room.js?v=3ea3ef1c3a33" defer></script>
+    <script src="presets.js?v=3ea3ef1c3a33" defer></script>
+    <script src="racer-extras.js?v=3ea3ef1c3a33" defer></script>
+    <script src="share-card.js?v=3ea3ef1c3a33" defer></script>
+    <script src="faceoff.js?v=3ea3ef1c3a33" defer></script>
+    <script src="easter-eggs.js?v=3ea3ef1c3a33" defer></script>
+    <script src="inspect.js?v=3ea3ef1c3a33" defer></script>
+    <script src="leaderboard.js?v=3ea3ef1c3a33" defer></script>
+    <script src="visitor-counter.js?v=3ea3ef1c3a33" defer></script>
   </body>
 </html>

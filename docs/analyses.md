@@ -1,53 +1,22 @@
 # Standalone analyses
 
-- **Purpose:** the four standalone analyses, with their commands, rules and limits: mode overlap, race schedule proposals, the schedule strategy comparison and the rating comparison.
-- **Read before:** changing `mode_overlap.py`, `schedule_planner.py`, `schedule_lab.py`, `rating_lab.py`, `schedule-plan.json` or `tests/analyses/`.
-- **Code:** those four scripts in `scripts/`; their tests are in `tests/analyses/` (see [Tests](operations.md#tests)).
+- **Purpose:** the standalone schedule planner, with its commands, rules and limits.
+- **Read before:** changing `scripts/schedule_planner.py`, `schedule-plan.json` or `tests/analyses/`.
+- **Code:** `scripts/schedule_planner.py`; its tests are in `tests/analyses/` (see [Tests](operations.md#tests)).
 
-Four scripts analyse the archive on their own. The build never runs them, they change nothing in `site/`, and each writes files only when an option asks it to. Each takes `--archive` to read another archive. Their HTML reports are self-contained pages, with no scripts or external requests, in the claude.ai Artifact page format, which leaves the document skeleton to the publisher.
-
-## Mode overlap
-
-`scripts/mode_overlap.py` measures how much the modes share racers, to find modes that could run in the same slot without making racers pick one.
-
-```bash
-python3 scripts/mode_overlap.py                  # ranked pair table
-python3 scripts/mode_overlap.py --min-entries 2  # count only racers with 2+ entries in the other mode
-python3 scripts/mode_overlap.py --html report.html
-```
-
-### In plain words
-
-For a pair of modes A and B, look only at the months when both were on the schedule, and ask: what share of A's entries came from racers who also raced B that month? If A ran against B, that share of A's field would have to choose. The pair's score is the larger of the two directions, because a pairing is only as good as its effect on the mode that loses more.
-
-### Definitions
-
-- Races are the dashboard's included races (see [Races](definitions.md#races)), and entrants are identified by stable user ID; anonymous entries are skipped. Any entry counts, DNFs and DQs included, because entering is what a clash takes away.
-- Months are Eastern Time calendar months. A mode is **on the schedule** in a month when it has at least 4 races that month. A pair's **co-active months** are the months when both modes are on the schedule, and every pair figure uses only those months.
-- The **directed share A→B** is A's entries in the co-active months made by racers who entered B at least once that same month (`--min-entries` raises the once), divided by all of A's identified entries in those months.
-- The **chance baseline A→B** is the share expected if A's racers entered B at B's general rate. In each co-active month, B's reach is the racers who met the same entry threshold in B divided by every racer with any entry that month. The baseline is that reach averaged over the co-active months, weighted by A's entries in each. A share well below its baseline means the two modes draw different crowds; a share near it means B is simply popular.
-- The **pair score** is the larger of A→B and B→A. Below 0.25 it rates **low**, below 0.5 **moderate**, and **high** otherwise. A pair with fewer than 6 co-active months is **weak evidence**. A pair with no co-active months is unmeasured.
-- The **95% interval** is a percentile bootstrap of the pair score: 1,000 rounds that each draw every racer in the archive with replacement, keeping all of a racer's months together, with a fixed seed so runs repeat exactly.
-- The **trend** repeats the pair score within each calendar half-year, over the co-active months in that half-year, without an interval.
-- Thresholds are constants at the top of the module.
-
-### Limits
-
-- The score is an upper bound on the conflict. Racing both modes in a month does not prove a racer would want both slots on the same day. The bot never runs two modes at once, so the true forced choice cannot be observed.
-- Pairs are measured over different months, so a paused mode such as inverted is compared on the racers of its own era.
+`scripts/schedule_planner.py` analyses the archive on its own. The build never runs it, it changes nothing in `site/`, and it writes files only when `--out` asks it to. It takes `--archive` to read another archive.
 
 ## Race schedule proposals
 
-`scripts/schedule_planner.py` proposes one season of ladder races as four sets, *Light*, *Medium*, *Full* and *Bonanza*, from 55 to 76 races a week plus the races that start between them. All four run exactly the categories and modes that the plan file lists. It learns from how many racers came to every slot the alttpr.racing schedule ever held, including the cancelled ones. The rules this section describes are `SHIPPED` in the code, and [Schedule strategy comparison](#schedule-strategy-comparison) tests deviations from them.
+`scripts/schedule_planner.py` proposes one season of ladder races as four sets, *Light*, *Medium*, *Full* and *Bonanza*, from 55 to 76 races a week plus the races that start between them. All four run exactly the categories and modes that the plan file lists. It learns from how many racers came to every slot the alttpr.racing schedule ever held, including the cancelled ones.
 
-It reads the race archive and the schedule mirror (see [Ladder schedule mirror](archive.md#ladder-schedule-mirror)), so refresh both first. `--out` writes each proposal as CSV and as JSON, and the success rates as CSV. `--html` writes a report page and `--rates` a success-rate page. The planner is deterministic: the same archive, plan file, start date and seed always give the same proposals. `--seed N` (1 by default) sets the seed of the draw of hours, and another seed draws another season.
+It reads the race archive and the schedule mirror (see [Ladder schedule mirror](archive.md#ladder-schedule-mirror)), so refresh both first. `--out` writes each proposal as CSV and as JSON, and the success rates as CSV. The planner is deterministic: the same archive, plan file, start date and seed always give the same proposals. `--seed N` (1 by default) sets the seed of the draw of hours, and another seed draws another season.
 
 ```bash
 python3 scripts/schedule_archive.py                     # refresh the schedule mirror (network)
 python3 scripts/schedule_planner.py                     # the four proposals
 python3 scripts/schedule_planner.py --out proposals     # also write CSV and JSON per proposal
-python3 scripts/schedule_planner.py --rates rates.html  # also write the success-rate page
-python3 scripts/schedule_planner.py --start 2027-01-11 --weeks 9 --html report.html
+python3 scripts/schedule_planner.py --start 2027-01-11 --weeks 9
 python3 scripts/schedule_planner.py --config other-plan.json
 python3 scripts/schedule_planner.py --seed 2            # another draw of the hours
 ```
@@ -91,7 +60,7 @@ Today's grid has 12 races a day, 84 a week. The planner fills the season in five
 
 **A category never races where it almost never fired.** If a category's rooms fired less than 10% of the time in a band, it never races in that band. A category with `onlyPrimeTime` races only in prime time. A category's prime-time races run its most popular mode, and its other races take its modes in turn.
 
-The report ranks the four proposals by expected entrants per race. A separate **success-rate page** shows how often each category's rooms fired at each weekday and hour, and in each band. It highlights the rates below 20% and marks the bands closed to a category.
+The text report ranks the four proposals by expected entrants per race. `--out DIR` also writes `success-rates.csv`, showing how often each category's rooms fired at each weekday and hour, and flagging rates below 20% and closed bands.
 
 ### The plan file
 
@@ -197,7 +166,7 @@ A ladder race runs for 2 hours from its start, and it is **inside** an event whe
 - **Most popular mode.** The first of its modes when they are ranked: those with at least 20 slots in the window first, then by mode factor (highest first), then list order.
 - **Main and between categories.** A plan category with `between: true` is a **between category**, and its races are **between races**. Every other plan category is a **main category**, and its races are **main races**.
 - **Pair score.**
-  - The pair score of two categories is their score in [Mode overlap](#mode-overlap), measured over the whole archive, together with whether it is weak evidence.
+  - The pair score of two categories is measured over the whole archive across co-active Eastern calendar months (months where each category ran at least 4 races): the larger of A→B and B→A, where A→B is the share of A's identified entries made by racers who also entered B that same month. Fewer than 6 co-active months counts as weak evidence.
   - The pair score of two plan categories is the highest of their sources' pair scores. It is weak when any of those is. It is missing when they share a source or any of those scores is missing.
 
 #### Bands
@@ -263,7 +232,7 @@ The featured races of the whole period come first. Then each date, in order, tak
     7. the highest total **draw key**;
     8. the earliest hours.
 
-    Rules 3 to 7 count the set's hours together with the next date's best choice after it. A dynamic program finds it. Rule 2 keeps a date from ending so late that a 12-race date after it cannot start at midnight. Counting the next date's best choice in rules 3 to 7 makes a late race pay for what it costs the next date: a race at 23:00 takes the next date's 00:00 and makes its 01:00 a short gap, and a date leaves the next date an hour that a category still lacks. With `Rules.draw` off (lab variant `no-draw`), rule 7 is the highest total value instead.
+    Rules 3 to 7 count the set's hours together with the next date's best choice after it. A dynamic program finds it. Rule 2 keeps a date from ending so late that a 12-race date after it cannot start at midnight. Counting the next date's best choice in rules 3 to 7 makes a late race pay for what it costs the next date: a race at 23:00 takes the next date's 00:00 and makes its 01:00 a short gap, and a date leaves the next date an hour that a category still lacks.
 - **Fit.** A category fits a start when all of these hold:
   - its band is open to the category;
   - it is not inside an `avoid` event that lists the category;
@@ -337,8 +306,8 @@ The featured races of the whole period come first. Then each date, in order, tak
   - its limits, whether it is a between category, whether it is an every-hour category (`every_hour`), its open bands and its weights.
 
   It also lists the plan categories left out.
-- **Uncovered.** Each proposal has `uncovered`: for each every-hour category, its target hours with no race over the period, an empty list when it covers them all. It is an empty object when the `every_hour` rule is off or no category is marked.
-- **Seed.** The result's `parameters` carry `seed`.
+- **Uncovered.** Each proposal has `uncovered`: for each every-hour category, its target hours with no race over the period, an empty list when it covers them all.
+- **Seed.** The result's `parameters` carry `seed`, and the text report prints it.
 - **Notices.** A proposal's notice counts its shortfall dates, its empty hours and its unbracketed races. When anything is uncovered, it adds a sentence like `Every-hour categories lack races at 2 hours: entrance 04:00; keys 22:00.`, in the form `Every-hour categories lack races at {N} hours: {category} {HH:00, HH:00}; {category} {HH:00}.`
 - **Today's baseline** is the newest season that ended inside the history window, scored with the same model, next to its actual entrants and cancelled rooms.
 - **CSV.** `--out DIR` writes `schedule-<set>.csv`, with the columns `date,time,category,mode,mode_id,utc`:
@@ -347,10 +316,7 @@ The featured races of the whole period come first. Then each date, in order, tak
   - `mode` and `mode_id` are the alttpr.racing mode, whose own category the race counts under;
   - `utc` is ISO 8601.
 - **JSON.** It writes `schedule-<set>.json` as `[{"time": "<unix seconds>", "mode": <id>}]`, the shape of the schedule API's rows.
-- **Report.** `--html PATH` shows, for each proposal, its full schedule: one date-by-hour grid per Monday to Sunday week of the period, with every race in its hour and the featured and between races marked. Hovering a race says whether it moved an hour earlier or later.
-  - Each featured entry carries `hours: [odd, even]`, and its text line reads like `entrance Tue 14:00/15:00 Crosskeys (9 races)`. The featured table has the columns Category, Weekday, Weeks 1, 3, 5… (ET), Weeks 2, 4, 6… (ET), Mode, Races and Skipped dates, under a note that each featured race alternates week by week between two adjacent hours.
-  - After the Categories table, each proposal shows a Races-by-hour table: one row per plan category, columns 0 to 23 and Total, and an All row of the hour totals. Zero cells are blank, except a target hour that an every-hour category lacks: it shows a visible 0 with a tooltip, and the table's note says so. A category's cells are shaded by count.
-  - The composition lists "every hour" among a category's limits. The method note says the hours are drawn with odds by value, and gives the seed. The text report gives the seed too.
+- **Text report.** Prints the ranking, composition, featured lines (each entry carries `hours: [odd, even]`, formatted like `entrance Tue 14:00/15:00 Crosskeys (9 races)`), moved-race counts, notices and baseline.
 
 #### Success rates
 
@@ -366,12 +332,6 @@ The featured races of the whole period come first. Then each date, in order, tak
   - `band` is `prime`, `normal` or `quiet`;
   - `rate` has 3 decimals and is blank when never scheduled;
   - `low` and `closed` are `true` or `false`.
-- **Page.** `--rates PATH` writes the success-rate page:
-  - one weekday-by-hour grid per category, highest overall fired share first;
-  - a cell shows its rate as a whole percentage, and on hover "fired of scheduled";
-  - low cells are highlighted, closed cells are marked, and cells never scheduled are blank;
-  - each category also gets its band rates;
-  - it covers every category with slots in the window, including those the plan leaves out. A mixed plan category has no grid of its own, because its races count under their own categories.
 
 Thresholds are constants at the top of the module.
 
@@ -379,197 +339,16 @@ Thresholds are constants at the top of the module.
 
 - **Observational.** The turnout and fill rates are what past slots drew. They do not control for announcements, competing events or player availability. A category that past schedules put at bad hours may look weaker than it is.
 - **Day groups and holidays.** Monday to Wednesday share one profile, and so do Thursday and Friday. A holiday is treated as a weekend day, but the history holds only a few holidays, so its Prime-day factors come almost entirely from weekends.
-- **Bands.** They are set by hand in the plan file, not learned. The model still values each hour, and the report shows those values next to the bands, so a band that no longer fits the demand can be seen.
-- **Shares by turnout.** The strongest categories take the most races, and Entrance often runs three times a day. The demand model cannot see that a category's races draw fewer racers the more of them run on one date. [Schedule strategy comparison](#schedule-strategy-comparison) corrects for that.
+- **Bands.** They are set by hand in the plan file, not learned. The model still values each hour, so a band that no longer fits the demand can be seen in the output.
+- **Shares by turnout.** The strongest categories take the most races, and Entrance often runs three times a day. The demand model cannot see that a category's races draw fewer racers the more of them run on one date.
 - **Band rule.** It pools each band over the three groups. A category that fires one time in ten is allowed. A band can be closed by bad luck in a category with few slots.
 - **Hours before categories.** A date's hours are chosen before its categories, so an hour may stay empty when no category fits it. The notice counts such hours.
 - **One date ahead.** A date looks only one date ahead, and the next date's best choice is counted without its own lookahead. Under the 3-hour preference outside prime time, the evening steps from the end of prime time to 20:00 or 21:00 and on to 23:00 or 00:00, so 19:00 and 22:00 stay thinner than their neighbours.
 - **Coverage.** It is best effort. An hour that a category cannot get, for example under a tight `weeklyMax`, is listed in `uncovered` and the notice.
 - **The draw.** Drawing costs some expected entrants against always taking the best-value hours, about 1–4% on today's archive. The model counts that cost and cannot see the variety it buys.
-- **Between races.** The ladder has rarely run races an hour apart, so their clash cost comes from the Mode overlap score, which is an upper bound. Spoiler's scores are weak evidence and high, so its between races score low even though the plan file treats it as a category that shares few racers. The cap keeps a race between two others from losing more than its own entrants.
+- **Between races.** The ladder has rarely run races an hour apart, so their clash cost comes from the directed racer-overlap score between categories in co-active months, which is an upper bound. Spoiler's overlap rests on few co-active months and is high, so its between races score low even though the plan file treats it as a category that shares few racers. The cap keeps a race between two others from losing more than its own entrants.
 - **Featured weekdays.** With more than 7 plan categories, they cannot all have a weekday of their own.
 - **Alternate weeks.** The demand model prices only what each move costs at its new hour. It never prices the racers a move reaches who are free only at hours a fixed weekly grid leaves empty. A section with no race within an hour of it on that weekday stays empty, as on Light's quiet early hours.
 - **Cancelled rooms.** A cancelled room may have had one entrant. It counts as zero.
 - **Mixed categories and old modes.** A mixed category is assumed to draw the mean of its modes, each like its own category at the same hours. A mode with no slots in the window, such as a long-retired one, is assumed to draw like its category's average.
 - **Baseline.** It is scored by a model fitted on the same window, so it flatters the model. The proposals are scored out of sample.
-
-## Schedule strategy comparison
-
-`scripts/schedule_lab.py` breaks the [race schedule proposals](#race-schedule-proposals)' rules one at a time, in thirteen variants plus a combined fourteenth, and compares each with the shipped rules. It runs `scripts/schedule_planner.py` under other `Rules`, so it needs the same archive and schedule mirror. The printed report gives each variant's measures, verdicts and the recommendation.
-
-```bash
-python3 scripts/schedule_lab.py                      # the full comparison
-python3 scripts/schedule_lab.py --variant no-between # one variant against shipped, no combined one
-python3 scripts/schedule_lab.py --json lab.json      # also write every number
-python3 scripts/schedule_lab.py --jobs 1             # no worker processes
-```
-
-- `--archive`, `--config`, `--start` and `--weeks` work as in the planner.
-- `--variant` takes the key of one of variants 1 to 13. `combined` is not a choice: it only runs in the full comparison.
-- The runner uses worker processes, one per CPU by default, which need POSIX semaphores. Inside a sandbox that denies them, use `--jobs 1`.
-
-### In plain words
-
-The planner keeps a fixed set of rules, and each rule may cost some turnout. Each variant breaks one rule and plans the same season, for all four sets, with the shipped rules as the comparison. The plan file's bands, composition and events stay as they are in every run: the bands are set by hand, so no variant ranks them.
-
-The planner is deterministic, and the lab plans every variant with the default seed, so there is no search budget. A variant, a set and a fold run once.
-
-A variant is judged on proposals scored out of sample, so a rule that only overfits the history cannot win. The planner computes the open bands (the band rule) and the featured record from the history it is given, so the lab hands it one half and both are out of sample too. The demand model also cannot see that a category's races draw fewer racers the more of them run on one date, so every race is scored with a correction for that. A variant that piles races onto the strongest categories would otherwise look better than it is.
-
-The Weekly Entrance `avoid` event is an external fact, so it stays in every variant. Every variant plans the same period as the planner.
-
-### Variants
-
-Each of variants 1 to 13 breaks exactly one rule. The **lever** is what the lab changes: a field of `Rules` in the planner (`SHIPPED` holds the rules this section calls shipped), or a lab lever that is not a `Rules` field. A **model-blind** variant may gain from something the demand model cannot price.
-
-| # | Variant | Rule it breaks | Lever | Model-blind |
-|---|---|---|---|---|
-| 1 | `open-bands`, Every band open | A category never races in a band where its rooms fired less than 10% of the time | `band_rule` off | Yes: a category races in bands where it almost never fired, and the model extrapolates |
-| 2 | `no-featured`, No featured races | Each plan category gets one race in prime time, on a weekday of its own, alternating week by week between two adjacent hours | `featured` off | No |
-| 3 | `fill-shares`, Shares by fill | A band is shared by expected turnout | `shares` is `fill`: by how often its rooms fired in the band | No |
-| 4 | `equal-shares`, Equal shares | A band is shared by expected turnout | `shares` is `equal`: alike | No |
-| 5 | `no-between`, No between races | Glitched and Spoiler are between categories: their races always start between two other races, never in a slot of their own, and come on top of the main races a day | `between` off: the plan file's between categories are main categories like the others | Yes: a between race's clash cost comes from Mode overlap scores, an upper bound that is weak evidence for Spoiler, so the model may overcharge the shipped rule |
-| 6 | `two-hour-gaps`, Two-hour gaps | Outside prime time, 3 hours apart is preferred | `wide_gaps` off: main races are still at least 2 hours apart, but 2-hour gaps cost nothing | Yes: the model cannot see that racers join consecutive races more easily, or that a long race overlaps the next one, when races start 3 hours apart rather than 2 |
-| 7 | `no-favourite`, No favourite mode | A category's prime-time races run its most popular mode | `favourite` off | No |
-| 8 | `no-rotation`, No rotation | A race avoids the category that ran at the same hour a week earlier, then the one that ran there a day earlier | `rotation` off | Yes: racers do not tire of one category at a repeated hour |
-| 9 | `no-plan-caps`, No plan caps | The plan file's `dailyMax`, `weeklyMax` and `onlyPrimeTime` | The caps are removed from the plan file. `between` and `everyHour` are not caps, so they stay, and so do the bands | No |
-| 10 | `no-holidays`, No holidays | A holiday counts as a prime-group day, with that group's factors, bands and races a day | Lab lever `holidays` off: the planning model is fitted without holidays. The scoring model always counts them | No |
-| 11 | `no-stagger`, No alternate weeks | In every second week, races move an hour to reach the two-hour sections the week before left empty | `stagger` off | Yes: the model cannot see the racers who can only join at hours a fixed weekly grid leaves empty, so it counts only the cost of moving races |
-| 12 | `no-every-hour`, No every-hour floor | A category marked `everyHour` gets at least one race at every hour of its open bands | `every_hour` off | Yes: the model cannot see the racers who can only join at the hours a category would leave empty, so it counts only the cost of covering them |
-| 13 | `no-draw`, Best hours | Each date draws its hours among the equally good sets, with odds by their value | `draw` off: each date takes its highest-value set again | Yes: the model cannot see the racers who can only join at hours the best-value grid never uses, so it counts only the cost of the draw |
-| 14 | `combined`, Combined | Every rule that variants 1 to 13 broke and won | The levers of the combining variants, merged | Marked when any part is |
-
-- `two-hour-gaps` leaves main races at least 2 hours apart. Only the preference for 3-hour gaps outside prime time goes, so more short gaps appear.
-- `fill-shares` and `equal-shares` both set `shares`, so they cannot be merged. The combined variant's rule is fixed under [Measures and rules](#measures-and-rules).
-
-### Measures and rules
-
-All of these were fixed before the comparison first ran.
-
-- **Measures**, per set, each compared with the shipped run of the same fold:
-  - **Entrants a race**: expected entrants over the season, after clash, over its races. Higher is better.
-  - **Weakest category a race**: the lowest of the plan categories' expected entrants a race, before clash. A plan category with no races counts 0. Higher is better.
-  - **Season entrants**: expected entrants over the season, after clash. Higher is better.
-  - **Expected cancelled rooms**: the sum over the season's races of one minus the chance the room fires. Lower is better.
-- **Volume guard.** Every plan category keeps at least 75% of its shipped races, counted per set, in each of the two out-of-sample folds. A variant that fails it is disqualified, and the report still shows it.
-- **Verdict.** A measure's change is relative to shipped, positive in its good direction, one change per out-of-sample fold. Where the shipped measure is 0, the change counts as 0.
-  - **Better**: the mean change over the two folds is at least 0.5%, and the variant is better in both folds.
-  - **Worse**: the mean change is at least 0.5% in the bad direction.
-  - **Same**: anything else.
-- **A win.** The guard holds, no measure is worse in any of the four sets, and at least one is better.
-- **The combined variant** merges the levers of these, in order of preference:
-  1. every winner, when there are at least two;
-  2. else every variant that is not disqualified and has no worse measure, when there are at least two;
-  3. else it is not run, and the report says so.
-
-  Two parts that change one lever differently cannot be merged, and the run stops.
-- **Recommendation.**
-  - A winner the model prices is recommended.
-  - A model-blind winner is listed for a real trial rather than recommended, because its gain may rest on something the model cannot price.
-  - A combined variant that wins is recommended, unless it holds a model-blind part, in which case it is listed for a real trial.
-- **Diagnostics.** They are printed and never decide:
-  - races in a band the shipped band rule closes to their category, judged by the planning half's own history;
-  - category-dates with 4 or more races;
-  - between races;
-  - short gaps: consecutive main races less than 3 hours apart, unless both start in prime time;
-  - dates with fewer main races than the day group asks for;
-  - picked hours that no category could take;
-  - hours an every-hour category lacks, judged by the plan file's `everyHour` flags whatever the variant's rules, so `no-every-hour` shows the gaps it leaves.
-
-### Scoring
-
-- **Cross-fit.** The history's Monday to Sunday weeks, in Eastern Time, alternate between two halves, A and B, counted from the Monday 2000-01-03. A proposal is planned with the demand model and the history of half A and scored with the model of half B. Then the halves swap. The two folds are judged one by one, as the verdict above says. This is the score that decides.
-  - The planner computes the band rates, and so the open bands, the band shares and the featured record, from the `history` it is given. The lab gives it the planning half, so both halves are out of sample for them.
-  - The [Mode overlap](#mode-overlap) pair scores come from the whole archive, as the planner reads them. They price the clash of races less than 2 hours apart, the between races included, in both halves alike.
-  - A half with no slots for one of the plan's categories is an error, because it can neither plan nor score that category.
-  - A variant whose out-of-sample run cannot be planned has no score and cannot win.
-- **Scoring model.** Each race is re-scored with the scoring half's model, which always counts holidays, times the saturation ratios below. A variant that plans without holidays is still scored with them.
-- **Saturation correction.** For each half, the lab counts a category's slots on one date and compares what they drew with the model. A race is scored with the ratios for its source category's races on its date, for both entrants and fill: expected entrants times the ratio of actual to expected entrants, and the fill times the ratio of fired to expected rooms, capped at 1. Each ratio is shrunk toward 1 with 20 slots. The lab uses each half's own table.
-- **Clash.** The planner's `clash` is recomputed from the corrected entrants, for any two races less than 2 hours apart, with the whole-archive pair scores. A missing score counts as 1, each pair is charged to the race with fewer entrants, and no race loses more than its own entrants. Between races are charged like any other.
-- **In sample.** The whole year plans and scores itself, without saturation, and the table shows it next to the out-of-sample score. It never decides.
-
-`tests/analyses/test_schedule_lab.py` tests all of this on the synthetic four-category world in `tests/analyses/schedule_fixtures.py`, without the network: each variant's levers, the halves, the saturation table, hand-checked scores, the verdict, guard and combined rules, and a smoke run of every variant.
-
-### Limits
-
-- **Observational.** The turnout and fill rates are what past slots drew. They do not control for announcements, competing events or player availability.
-- **Saturation.** It is measured from history, where a category rarely had more than 3 races a date. The 4 or more bucket rests on few slots.
-- **Model-blind variants.** Open bands extrapolate to bands where a category almost never fired. No rotation assumes racers do not tire of a repeated hour. Two-hour gaps assume racers join races as easily 2 hours apart as 3, and that a long race does not overlap the next. No between races leans on a clash cost that is an upper bound and, for Spoiler, weak evidence. No alternate weeks cannot see the racers who can only join at hours a fixed weekly grid leaves empty, so it counts only the cost of moving races. No every-hour floor cannot see the racers who can only join at the hours a category would leave empty, and Best hours cannot see those who can only join at hours the best-value grid never uses. Their gains need a real trial.
-- **Noisier halves.** Each half holds half the history, so its model, its band rates and its featured record are noisier than the whole year's. That is the point of scoring out of sample, but it costs precision.
-- **Determinism.** The planner is deterministic, so each variant, set and fold runs once. Every variant is planned with the default seed, so all variants see the same draw key at the same start time. The lab does not average over several seeds, so a verdict near the 0.5% tolerance may still be draw noise, and only two folds back each verdict.
-- **Judgement calls.** The 75% guard and the 0.5% tolerance were chosen, not derived.
-
-## Rating comparison
-
-`scripts/rating_lab.py` compares other rating algorithms with the [ladder rating](../README.md#ladder-rating), on the pairs of its [backtest](../README.md#backtest) and under the ladder's promises. The ladder's $\beta$, $\sigma_0$ and $\alpha$ come from this lab's retune. Throughout this section, **shipped** means the lab's baseline, the rating before that retune ($\beta = 12$, $\sigma_0 = 8$, floor 4, no damping), which the lab keeps so the comparison stays reproducible.
-
-```bash
-python3 scripts/rating_lab.py --tune               # each candidate's setting, from races before 2026 (several minutes)
-python3 scripts/rating_lab.py --tune --family elo  # one candidate only
-python3 scripts/rating_lab.py                      # re-derive CHOSEN from --tune, then the comparison
-```
-
-### Candidates
-
-Every candidate reads placement only and is scored on exactly the pairs the backtest scores.
-
-| Candidate | What it is |
-|---|---|
-| Bradley-Terry full pair, retuned | The ladder rating with every parameter re-picked, plus field-size damping: a race's update is scaled by $(n-1)^{-\alpha}$ for $n$ entrants, so a 32-racer race no longer counts as 31 independent matches |
-| Thurstone-Mosteller full pair | Weng and Lin's Algorithm 3: the same pairs with a normal win chance |
-| Bradley-Terry partial pair | Algorithm 2: each place meets only the next place, and the last place meets every non-finisher |
-| Plackett-Luce | Algorithm 4: the whole finishing order at once, non-finishers tied last. Racers who share a place, and non-finishers, never count against each other |
-| Elo, multi-player | Every decided pair is an Elo game, with a K that falls over a racer's first races |
-
-Left out because they cannot keep the ladder's promises:
-
-- Glicko-2: ratings decay while a racer is away.
-- Whole-History Rating, TrueSkill Through Time and batch refits: ratings move when others race.
-- Additive drift: a winner can lose points.
-- Mode ratings seeded from the overall rating.
-
-TrueSkill is left out because Thurstone-Mosteller is its close approximation.
-
-### Rules
-
-All of these were fixed before any 2026 race was scored for a candidate.
-
-- **Promises.** A candidate is eligible only if, over the whole archive, overall and in every mode, it keeps all of these:
-  - no winner's points fall;
-  - every debut shows 1000;
-  - no state changes while a racer is away;
-  - finish times change nothing.
-
-  Mode ratings use the overall parameters.
-- **Tuning** reads races before 2026-01-01 only, and `tune` cuts there itself.
-  - It scores July to September and October to December 2025. The earlier months are warm-up, because everyone in them is new.
-  - A setting must move a veteran's points at least as much as the shipped rating does over those months, which is a median of 8. This keeps the livelier ladder.
-  - Among the lively settings within one standard error of the best, the simplest wins.
-  - A choice on a grid edge extends that axis and tunes again.
-  - Points are scaled per family, so that 400 points are about 10:1 odds under that family's own win chance.
-- **The comparison runs once.**
-  - The primary measure is 2026 pair log loss, paired against the shipped rating.
-  - The interval is the wider of a race bootstrap and an Eastern Time ISO-week bootstrap: 2,000 resamples, fixed seed.
-  - The p-value is the larger of the two, Holm-adjusted across the candidates.
-- **A change** needs all of these:
-  - eligibility;
-  - Holm significance;
-  - at least 0.003 better. That is about twice the 0.0017 that floor 3 gains over floor 4 over September to December 2025, the accuracy already traded for liveliness;
-  - better in both halves of 2026;
-  - no worse when each race counts once.
-
-  A new model must also beat the retuned ladder rating the same way; otherwise retuning is the simpler change.
-
-### How the candidates are tested
-
-- **Golden values.**
-  - The OpenSkill reference package, version 6.2.0, run once outside the repository, supplied exact results for Algorithms 2 to 4 on fixed races.
-  - Its configuration was first proved by reproducing `ladder_rating`'s own update to 1e-14.
-  - The candidates match those results to 1e-13.
-- **Fuzz tests** check the promises on thousands of random races and states, including shared wins, which the archive has never had.
-- **A known-truth simulation** checks that every candidate recovers a true skill order from simulated races.
-- **Harness tests** cover all of these:
-  - a coin flip scores ln 2;
-  - the shipped setting reproduces the backtest;
-  - tuning gives the same answer whatever 2026 holds;
-  - the promise checker catches each broken promise.

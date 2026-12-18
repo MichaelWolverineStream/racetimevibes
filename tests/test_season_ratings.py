@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from scripts import build_stats, ladder_rating, race_archive, race_overrides, schedule_archive, season_ratings
+from scripts import build_stats, ladder_rating, overrides, race_archive, schedule_archive, season_ratings
 
 
 MODES = [{"id": 1, "archetype": 1, "name": "Open", "active": True}]
@@ -297,7 +297,7 @@ class LockSeasonsTests(unittest.TestCase):
             rows=inputs.schedule,
             envelopes=inputs.envelopes,
             ledgers=inputs.ledgers,
-            disqualified=race_overrides.by_season(inputs.disqualifications),
+            disqualified=overrides.disqualified_by_season(inputs.disqualifications),
         )
 
     def test_the_ledger_sits_beside_the_archive(self):

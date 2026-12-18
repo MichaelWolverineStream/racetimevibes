@@ -14,78 +14,50 @@ from pathlib import Path
 SITE_DIR = Path(__file__).resolve().parents[1] / "site"
 INDEX_NAME = "index.html"
 VERSION_NAME = "version.json"
-VERSIONED_ASSETS = (
-    "styles.css",
-    "ui.css",
-    "feed.css",
-    "top-rated.css",
-    "upcoming.css",
-    "pool-room.css",
-    "records.css",
-    "presets.css",
-    "racer-extras.css",
-    "share-card.css",
-    "faceoff.css",
-    "inspect.css",
-    "easter-eggs.css",
-    "theme.js",
-    "app.js",
-    "racer-charts.js",
-    "store.js",
-    "ui.js",
-    "top-rated.js",
-    "upcoming.js",
-    "feed.js",
-    "pool-room.js",
-    "records.js",
-    "presets.js",
-    "racer-extras.js",
-    "share-card.js",
-    "faceoff.js",
-    "inspect.js",
-    "easter-eggs.js",
-    "leaderboard.js",
-    "version-check.js",
-    "visitor-counter.js",
-)
 VERSION_LENGTH = 12
 VERSION_META_PATTERN = re.compile(r'(<meta name="app-version" content=")([^"]*)(">)')
+# Local relative .css/.js asset URLs only (excludes http(s):// and query-string URLs).
+ASSET_REFERENCE_PATTERN = re.compile(
+    r'((?:href|src)=")([^":?/]+\.(?:css|js))(?:\?v=[^"]*)?(")'
+)
 
 
 class VersionError(RuntimeError):
     """Raised when the site cannot be stamped with a content version."""
 
 
-def _reference_pattern(asset: str) -> re.Pattern[str]:
-    return re.compile(r'((?:href|src)=")' + re.escape(asset) + r'(?:\?v=[^"]*)?(")')
+def discover_assets(html: str) -> tuple[str, ...]:
+    """Return the unique local .css/.js assets referenced in `html`, in document order."""
+    seen: list[str] = []
+    for _prefix, asset, _suffix in ASSET_REFERENCE_PATTERN.findall(html):
+        if asset not in seen:
+            seen.append(asset)
+    if not seen:
+        raise VersionError(f"{INDEX_NAME} references no local CSS or JS assets")
+    return tuple(seen)
 
 
 def strip_version(html: str) -> str:
     """Return index.html with any existing version stamp removed."""
-    for asset in VERSIONED_ASSETS:
-        html = _reference_pattern(asset).sub(rf"\g<1>{asset}\g<2>", html)
+    html = ASSET_REFERENCE_PATTERN.sub(r"\g<1>\g<2>\g<3>", html)
     return VERSION_META_PATTERN.sub(r"\g<1>\g<3>", html)
 
 
-def compute_version(stripped_html: str, assets: dict[str, bytes]) -> str:
-    """Hash the unstamped markup and every versioned asset into one short token."""
+def compute_version(
+    stripped_html: str, assets: dict[str, bytes], order: tuple[str, ...]
+) -> str:
+    """Hash the unstamped markup and every discovered asset into one short token."""
     digest = hashlib.sha256()
     digest.update(stripped_html.encode("utf-8"))
-    for asset in VERSIONED_ASSETS:
+    for asset in order:
         digest.update(asset.encode("utf-8"))
         digest.update(assets[asset])
     return digest.hexdigest()[:VERSION_LENGTH]
 
 
 def apply_version(stripped_html: str, version: str) -> str:
-    """Return index.html with every asset reference and the meta tag stamped."""
-    html = stripped_html
-    for asset in VERSIONED_ASSETS:
-        html, count = _reference_pattern(asset).subn(
-            rf"\g<1>{asset}?v={version}\g<2>", html
-        )
-        if count == 0:
-            raise VersionError(f"{INDEX_NAME} does not reference {asset}")
+    """Return index.html with every local CSS/JS reference and the meta tag stamped."""
+    html = ASSET_REFERENCE_PATTERN.sub(rf"\g<1>\g<2>?v={version}\g<3>", stripped_html)
     html, count = VERSION_META_PATTERN.subn(rf"\g<1>{version}\g<3>", html)
     if count != 1:
         raise VersionError(f"{INDEX_NAME} needs exactly one app-version meta tag")
@@ -98,15 +70,16 @@ def render(site_dir: Path = SITE_DIR) -> tuple[str, str, str]:
     if not index_path.is_file():
         raise VersionError(f"{index_path} does not exist")
 
+    stripped = strip_version(index_path.read_text(encoding="utf-8"))
+    order = discover_assets(stripped)
     assets: dict[str, bytes] = {}
-    for asset in VERSIONED_ASSETS:
+    for asset in order:
         asset_path = site_dir / asset
         if not asset_path.is_file():
             raise VersionError(f"{asset_path} does not exist")
         assets[asset] = asset_path.read_bytes()
 
-    stripped = strip_version(index_path.read_text(encoding="utf-8"))
-    version = compute_version(stripped, assets)
+    version = compute_version(stripped, assets, order)
     manifest = json.dumps({"version": version}, separators=(",", ":")) + "\n"
     return version, apply_version(stripped, version), manifest
 

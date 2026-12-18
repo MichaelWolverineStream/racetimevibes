@@ -218,24 +218,26 @@ class RacersToCheckTests(unittest.TestCase):
 
 class FetchProfileTests(unittest.TestCase):
     def test_a_404_gives_none(self):
-        error = race_archive.ArchiveError("gone")
-        error.__cause__ = urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO())
-        self.addCleanup(error.__cause__.close)
-        with patch.object(race_archive, "_get_bytes", side_effect=error):
+        error = urllib.error.HTTPError("u", 404, "Not Found", {}, io.BytesIO())
+        self.addCleanup(error.close)
+        with patch.object(race_archive, "urlopen", side_effect=error):
             self.assertIsNone(racer_bios.fetch_profile("https://racetime.gg/user/x"))
 
     def test_other_failures_are_raised(self):
-        error = race_archive.ArchiveError("busy")
-        error.__cause__ = urllib.error.HTTPError("u", 503, "Busy", {}, io.BytesIO())
-        self.addCleanup(error.__cause__.close)
-        with patch.object(race_archive, "_get_bytes", side_effect=error):
+        error = urllib.error.HTTPError("u", 503, "Busy", {}, io.BytesIO())
+        self.addCleanup(error.close)
+        with patch.object(race_archive, "urlopen", side_effect=error), patch.object(
+            race_archive.time, "sleep"
+        ):
             with self.assertRaises(race_archive.ArchiveError):
                 racer_bios.fetch_profile("https://racetime.gg/user/x")
 
     def test_the_body_is_returned(self):
-        with patch.object(race_archive, "_get_bytes", return_value=b"hi") as get:
+        with patch.object(race_archive, "get_bytes", return_value=b"hi") as get:
             self.assertEqual(racer_bios.fetch_profile("https://racetime.gg/user/x"), b"hi")
-        self.assertEqual(get.call_args.kwargs, {"limit": racer_bios.MAX_PROFILE_BYTES})
+        self.assertEqual(
+            get.call_args.kwargs, {"limit": racer_bios.MAX_PROFILE_BYTES, "allow_404": True}
+        )
 
 
 class SyncTests(unittest.TestCase):

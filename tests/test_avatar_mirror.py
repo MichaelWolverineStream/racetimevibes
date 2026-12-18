@@ -315,7 +315,7 @@ class WebpInfoTests(unittest.TestCase):
             (lossless_webp(16383, 1), avatar_mirror.WebpInfo(16383, 1, False, 0)),
             (
                 animated_webp(256, 256, [200, 100, 35]),
-                avatar_mirror.WebpInfo(256, 256, True, 335),
+                avatar_mirror.WebpInfo(256, 256, True, 335, 0),
             ),
         ):
             with self.subTest(expected=expected):
@@ -431,20 +431,30 @@ class MirrorTests(unittest.TestCase):
         name = avatar_mirror.mirror_name(url)
         return sorted([name, avatar_mirror.faceoff_name(name)])
 
+    def manifest(self):
+        path = self.participants_path.parent / avatar_mirror.FACEOFF_MANIFEST_NAME
+        return json.loads(path.read_text(encoding="utf-8"))
+
     def test_downloads_only_missing_files(self):
         self.archive({"u1": self.URL_A, "u2": self.URL_B})
         self.publish({"u1": self.URL_A, "u2": self.URL_B})
         self.output_dir.mkdir()
-        for existing in self.both(self.URL_A):
-            (self.output_dir / existing).write_bytes(PNG + b"kept")
+        name_a = avatar_mirror.mirror_name(self.URL_A)
+        faceoff_a = avatar_mirror.faceoff_name(name_a)
+        (self.output_dir / name_a).write_bytes(PNG + b"kept-128")
+        (self.output_dir / faceoff_a).write_bytes(PNG + b"kept-256")
 
         summary, _ = self.run_mirror()
 
         self.assertEqual(summary, {"downloaded": 1, "copied": 0, "removed": 0, "failed": 0})
         self.assertEqual(self.requested, [self.URL_B])
-        for existing in self.both(self.URL_A):
-            self.assertEqual((self.output_dir / existing).read_bytes(), PNG + b"kept")
+        self.assertEqual((self.output_dir / name_a).read_bytes(), PNG + b"kept-128")
+        self.assertEqual((self.output_dir / faceoff_a).read_bytes(), PNG + b"kept-256")
         self.assertEqual(self.files(), sorted(self.both(self.URL_A) + self.both(self.URL_B)))
+        self.assertEqual(
+            self.manifest(),
+            sorted([name_a, avatar_mirror.mirror_name(self.URL_B)]),
+        )
 
     def test_converts_each_download_into_its_avatar_and_faceoff_files(self):
         self.archive({"u1": self.URL_B})
@@ -463,21 +473,40 @@ class MirrorTests(unittest.TestCase):
             self.CONVERTED[avatar_mirror.FACEOFF_SIDE],
         )
 
-    def test_a_missing_faceoff_copy_downloads_the_avatar_again(self):
+    def test_omits_identical_faceoff_copy_and_does_not_redownload(self):
         self.archive({"u1": self.URL_A})
         self.publish({"u1": self.URL_A})
-        self.run_mirror()
+        same = lossless_webp(80, 80)
+        summary, _ = self.run_mirror(
+            converter=lambda _data, _ext: {
+                avatar_mirror.AVATAR_SIDE: same,
+                avatar_mirror.FACEOFF_SIDE: same,
+            }
+        )
         name = avatar_mirror.mirror_name(self.URL_A)
-        faceoff = avatar_mirror.faceoff_name(name)
-        (self.output_dir / faceoff).unlink()
+        self.assertEqual(summary, {"downloaded": 1, "copied": 0, "removed": 0, "failed": 0})
+        self.assertEqual(self.files(), [name])
+        self.assertEqual(self.manifest(), [])
         self.requested.clear()
 
-        self.assertEqual(self.pending(), 1)
+        self.assertEqual(self.pending(), 0)
         summary, _ = self.run_mirror()
+        self.assertEqual(summary, {"downloaded": 0, "copied": 0, "removed": 0, "failed": 0})
+        self.assertEqual(self.requested, [])
 
-        self.assertEqual(summary, {"downloaded": 1, "copied": 0, "removed": 0, "failed": 0})
-        self.assertEqual(self.requested, [self.URL_A])
-        self.assertEqual(self.files(), self.both(self.URL_A))
+    def test_removes_existing_byte_identical_faceoff_copy(self):
+        self.archive({"u1": self.URL_A})
+        self.publish({"u1": self.URL_A})
+        self.output_dir.mkdir()
+        name = avatar_mirror.mirror_name(self.URL_A)
+        faceoff = avatar_mirror.faceoff_name(name)
+        (self.output_dir / name).write_bytes(PNG + b"same")
+        (self.output_dir / faceoff).write_bytes(PNG + b"same")
+
+        summary, _ = self.run_mirror()
+        self.assertEqual(summary, {"downloaded": 0, "copied": 0, "removed": 1, "failed": 0})
+        self.assertEqual(self.files(), [name])
+        self.assertEqual(self.manifest(), [])
 
     def test_a_failed_conversion_warns_writes_nothing_and_is_retried_on_the_next_run(self):
         self.archive({"u1": self.URL_A})
@@ -500,8 +529,10 @@ class MirrorTests(unittest.TestCase):
         self.archive({"u1": self.URL_A, "u2": self.URL_B, "u3": self.URL_C, "u4": None})
         self.publish({"u1": self.URL_A, "u2": self.URL_B, "u3": self.URL_C, "u4": "pokemon-25.png"})
         self.output_dir.mkdir()
-        for existing in self.both(self.URL_B):
-            (self.output_dir / existing).write_bytes(PNG)
+        name_b = avatar_mirror.mirror_name(self.URL_B)
+        faceoff_b = avatar_mirror.faceoff_name(name_b)
+        (self.output_dir / name_b).write_bytes(PNG + b"128")
+        (self.output_dir / faceoff_b).write_bytes(PNG + b"256")
 
         with patch.object(avatar_mirror, "imagemagick", return_value=None):
             with redirect_stderr(io.StringIO()) as stderr:
@@ -898,7 +929,7 @@ class ConvertAvatarTests(unittest.TestCase):
         for side in (avatar_mirror.AVATAR_SIDE, avatar_mirror.FACEOFF_SIDE):
             with self.subTest(side=side):
                 self.assertEqual(
-                    avatar_mirror.webp_info(files[side]), avatar_mirror.WebpInfo(30, 30, True, 300)
+                    avatar_mirror.webp_info(files[side]), avatar_mirror.WebpInfo(30, 30, True, 300, 0)
                 )
                 # The centre crop starts 5 px in, so the square sits at 10,10 to 19,19.
                 corner_red, corner_blue = self.colour_at(files[side], 2, 2)
@@ -1028,6 +1059,32 @@ class CommittedAvatarTests(unittest.TestCase):
                 info = avatar_mirror.webp_info(data)
                 self.assertEqual(info.width, info.height)
                 self.assertLessEqual(info.width, side)
+
+        self.assertEqual(
+            set(path.name for path in avatar_dir.iterdir() if not path.name.startswith(".")),
+            {
+                name
+                for name in sides
+                if not name.endswith(f"{avatar_mirror.FACEOFF_SUFFIX}.webp")
+                or (avatar_dir / name).is_file()
+            },
+        )
+        manifest = json.loads(
+            (REPO_ROOT / "site" / "data" / avatar_mirror.FACEOFF_MANIFEST_NAME).read_text(
+                encoding="utf-8"
+            )
+        )
+        expected_manifest = sorted(
+            name
+            for name, side in sides.items()
+            if side == avatar_mirror.AVATAR_SIDE
+            and (avatar_dir / avatar_mirror.faceoff_name(name)).is_file()
+        )
+        self.assertEqual(manifest, expected_manifest)
+        for name in expected_manifest:
+            base_bytes = (avatar_dir / name).read_bytes()
+            faceoff_bytes = (avatar_dir / avatar_mirror.faceoff_name(name)).read_bytes()
+            self.assertNotEqual(base_bytes, faceoff_bytes, f"{name} has duplicate -256 copy")
 
     def test_every_mirrored_pokemon_is_a_copy_of_its_sprite(self):
         avatar_dir = REPO_ROOT / "site" / "avatars"

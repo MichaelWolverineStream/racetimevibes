@@ -3,7 +3,7 @@ paths:
   - "scripts/highlights.py"
   - "scripts/featured.py"
   - "scripts/badge_images.py"
-  - "scripts/badge_overrides.py"
+  - "scripts/overrides.py"
   - "badge-overrides.json"
   - "site/assets/badges/**"
   - "tests/test_highlights.py"

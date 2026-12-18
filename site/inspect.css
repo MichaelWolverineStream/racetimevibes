@@ -19,17 +19,7 @@
 
 .chart-panel--race-arrived .race-heading {
   background: linear-gradient(105deg, transparent 40%, color-mix(in srgb, var(--shine-color) 70%, transparent) 50%, transparent 60%) no-repeat 200% 0 / 250% 100%;
-  animation: race-heading-shine 1200ms 450ms ease-out both;
-}
-
-/* With the highlight 2.5 times the heading's width, 200% parks it off the left edge and -100% off the right. */
-@keyframes race-heading-shine {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -100% 0;
-  }
+  animation: shine 1200ms 450ms ease-out both;
 }
 
 .race-heading__links {
@@ -261,11 +251,6 @@
 
 .race-story__more:hover {
   text-decoration: underline;
-}
-
-.race-story__more:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 /* From this race: a shelf of badge tiles, each with its earner under it, as under Latest badges. */
@@ -534,20 +519,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chart-panel--race-arrived,
-  .chart-panel--race-arrived .race-heading,
-  .race-strip__finisher,
-  .race-strip__podium {
-    animation: none;
-  }
-
   .chart-panel--race-arrived .race-heading {
     background: none;
-  }
-
-  .race-strip__finisher,
-  .race-strip__podium {
-    transition: none;
   }
 
   .race-strip__finisher:hover,

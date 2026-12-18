@@ -331,11 +331,6 @@
   border-color: var(--corner);
 }
 
-.faceoff-chip:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
 /* The VS alone holds the spine. Larger than --text-2xl on purpose: the one mark the card turns on. It is
    decoration (aria-hidden), so it takes the corner colours as offset shadows, like the bubbles' hard shadow.
    Two equal columns put the gap between the V and the S at its middle, where the slash crosses. The gap
@@ -388,12 +383,6 @@
 .faceoff-action:active {
   box-shadow: 0 0 0 var(--rule);
   transform: translate(2px, 2px);
-}
-
-.faceoff-action:focus-visible,
-.faceoff-rivalry:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 /* As tall as the icon buttons beside it. */
@@ -812,57 +801,6 @@
   font-weight: 700;
 }
 
-/* Racer page entry points. The heading link is the card button's outlined twin (share-card.css), so the
-   filled button stays the page's main action. */
-.player-faceoff {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 4px 12px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--accent);
-  font: 800 var(--text-xs)/1.2 var(--body);
-  letter-spacing: var(--label-tracking);
-  text-decoration: none;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.player-faceoff:hover {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
-}
-
-.player-faceoff:focus-visible,
-.faceoff-vs-link:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* Exactly one table text line tall with a mouse, so the head-to-head rows keep their height: it inherits the
-   cell's font and line height, and its ring is an inset shadow, which takes no room. Touch screens give it the
-   24px tap target below. */
-.faceoff-vs-link {
-  display: inline-block;
-  min-width: 34px;
-  padding: 0 8px;
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--ink);
-  font-weight: 800;
-  letter-spacing: var(--label-tracking);
-  text-align: center;
-  text-decoration: none;
-}
-
-.faceoff-vs-link:hover {
-  box-shadow: inset 0 0 0 1px var(--gold);
-  color: var(--ink);
-  background: color-mix(in srgb, var(--gold) 14%, var(--panel));
-}
-
 /* Entrance, once per new pair (faceoff.js adds .faceoff--enter for ENTER_MS): the corners slide in from
    their sides, the VS stamps, the bands rise, the odds pull from 50/50, the tape grows from the spine, the
    badges pop in turn, and a sheen crosses the hero last. */
@@ -888,12 +826,12 @@
 }
 
 .faceoff--enter .faceoff-tape__fill {
-  animation: faceoff-grow 520ms calc(560ms + var(--row, 0) * 40ms) ease-out both;
+  animation: grow-x 520ms calc(560ms + var(--row, 0) * 40ms) ease-out both;
 }
 
 /* Switching the tape's period regrows only its bars, without the entrance's delay. */
 .faceoff-tape__rows--grow .faceoff-tape__fill {
-  animation: faceoff-grow 520ms calc(var(--row, 0) * 40ms) ease-out both;
+  animation: grow-x 520ms calc(var(--row, 0) * 40ms) ease-out both;
 }
 
 .faceoff--enter .faceoff-badges .ui-badge {
@@ -901,7 +839,7 @@
 }
 
 .faceoff--enter[data-picked="2"] .faceoff-hero::before {
-  animation: faceoff-shine 1100ms 1200ms ease-out both;
+  animation: shine 1100ms 1200ms ease-out both;
 }
 
 @keyframes faceoff-slide {
@@ -936,26 +874,10 @@
   }
 }
 
-@keyframes faceoff-grow {
-  from {
-    transform: scaleX(0);
-  }
-}
-
 @keyframes faceoff-rise {
   from {
     opacity: 0;
     transform: translateY(10px) scale(0.9);
-  }
-}
-
-/* The highlight is 2.5 times the hero's width: 200% parks it off the left edge and -100% off the right. */
-@keyframes faceoff-shine {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -100% 0;
   }
 }
 
@@ -967,10 +889,6 @@
 
   .faceoff-chip {
     min-height: 34px;
-  }
-
-  .faceoff-vs-link {
-    line-height: 24px;
   }
 }
 
@@ -1198,21 +1116,9 @@
   }
 }
 
-/* The global rule (styles.css) shortens durations but not delays, so the staggered entrance is cleared here
-   and the sheen is dropped: everything shows in its final state at once. */
+/* Keep the hero sheen parked off the card under reduced motion. */
 @media (prefers-reduced-motion: reduce) {
-  .faceoff *,
-  .faceoff *::before,
-  .faceoff *::after {
-    animation-delay: 0s !important;
-  }
-
   .faceoff-hero::before {
     animation: none !important;
-  }
-
-  .faceoff-frame .ui-avatar,
-  .faceoff-action {
-    transition: none;
   }
 }

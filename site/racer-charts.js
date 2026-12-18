@@ -192,10 +192,59 @@ function dateTicks(startDay, endDay, plotWidth = Infinity) {
 }
 
 function emptyMessage(text) {
-  const message = document.createElement("p");
-  message.className = "table-empty";
-  message.textContent = text;
-  return message;
+  return element("p", "table-empty", text);
+}
+
+// Shared SVG container + title/desc + plot clipPath for step charts (record progression and rating chart).
+function stepChartSvg({ id, className, title, description, width, height, margin }) {
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = height - margin.top - margin.bottom;
+  const svg = svgElement("svg", {
+    class: className,
+    width,
+    height,
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-labelledby": `${id}-title ${id}-description`,
+  });
+  const clip = svgElement("clipPath", { id: `${id}-plot` });
+  clip.append(svgElement("rect", { x: margin.left, y: margin.top, width: plotWidth, height: plotHeight }));
+  const defs = svgElement("defs");
+  defs.append(clip);
+  svg.append(
+    svgElement("title", { id: `${id}-title` }, title),
+    svgElement("desc", { id: `${id}-description` }, description),
+    defs,
+  );
+  return { svg, defs, plotWidth, plotHeight, plotBottom: margin.top + plotHeight, clipPath: `url(#${id}-plot)` };
+}
+
+let stepRevealObserver = null;
+const stepRevealStagger = new WeakMap();
+
+// Draws step charts in once each target scrolls into view; staggered targets get --i for wave reveals.
+function observeStepReveal(targets, { stagger = false } = {}) {
+  stepRevealObserver ??= new IntersectionObserver((entries) => {
+    const shown = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target);
+    let order = 0;
+    shown.forEach((target) => {
+      stepRevealObserver.unobserve(target);
+      if (stepRevealStagger.get(target)) {
+        target.style.setProperty("--i", order);
+        order += 1;
+      }
+    });
+    requestAnimationFrame(() => shown.forEach((target) => {
+      const host = target.classList.contains("step-chart-host") ? target : target.querySelector(".step-chart-host");
+      if (host) {
+        host.classList.remove("step-chart-host--pending");
+      }
+    }));
+  }, { threshold: 0.4 });
+  targets.forEach((target) => {
+    stepRevealStagger.set(target, stagger);
+    stepRevealObserver.observe(target);
+  });
 }
 
 // Horizontal grid, clock labels, and the optional rotated title for the shared finish-time axis.
@@ -231,38 +280,27 @@ function appendTimeAxis(svg, { time, y, margin, width, height, title = true }) {
 // layout is { height, margin, axisTitles, maxTimeIntervals }.
 function finishChartFrame({ id, className, title, description, width, points, xDomain, layout }) {
   const { height, margin, axisTitles, maxTimeIntervals } = layout;
-  const plotWidth = width - margin.left - margin.right;
-  const plotHeight = height - margin.top - margin.bottom;
+  const { svg, defs, plotWidth, plotHeight, plotBottom, clipPath } = stepChartSvg({
+    id,
+    className,
+    title,
+    description,
+    width,
+    height,
+    margin,
+  });
   const seconds = points.map((point) => point.seconds);
   const time = timeTicks(Math.min(...seconds), Math.max(...seconds), maxTimeIntervals);
   const [startDay, endDay] = xDomain;
   const span = endDay - startDay || 1;
   const x = (day) => Math.min(width - margin.right, Math.max(margin.left, margin.left + ((day - startDay) / span) * plotWidth));
-  const y = (value) => margin.top + plotHeight - ((value - time.min) / (time.max - time.min)) * plotHeight;
-
-  const svg = svgElement("svg", {
-    class: className,
-    width,
-    height,
-    viewBox: `0 0 ${width} ${height}`,
-    role: "img",
-    "aria-labelledby": `${id}-title ${id}-description`,
-  });
-  svg.append(
-    svgElement("title", { id: `${id}-title` }, title),
-    svgElement("desc", { id: `${id}-description` }, description),
-  );
-  const clip = svgElement("clipPath", { id: `${id}-plot` });
-  clip.append(svgElement("rect", { x: margin.left, y: margin.top, width: plotWidth, height: plotHeight }));
-  const defs = svgElement("defs");
-  defs.append(clip);
-  svg.append(defs);
+  const y = (value) => plotBottom - ((value - time.min) / (time.max - time.min)) * plotHeight;
   appendTimeAxis(svg, { time, y, margin, width, height, title: axisTitles });
   dateTicks(Math.ceil(startDay), Math.floor(endDay), plotWidth).forEach((tick) => {
     svg.append(
       svgElement(
         "text",
-        { class: "axis-label", x: x(tick.day), y: margin.top + plotHeight + 18, "text-anchor": "middle" },
+        { class: "axis-label", x: x(tick.day), y: plotBottom + 18, "text-anchor": "middle" },
         tick.label,
       ),
     );
@@ -276,7 +314,7 @@ function finishChartFrame({ id, className, title, description, width, points, xD
       ),
     );
   }
-  return { svg, defs, x, y, plotBottom: margin.top + plotHeight, clipPath: `url(#${id}-plot)` };
+  return { svg, defs, x, y, plotBottom, clipPath };
 }
 
 // A staircase through screen points where each value holds until the next one, and the last
@@ -706,12 +744,9 @@ function presetColumns({ showMode = false, fastestLink }) {
       defaultDirection: "asc",
       sortValue: (row) => row.preset.n,
       render: (cell, row) => {
-        const name = document.createElement("span");
-        name.className = "preset-name";
-        name.textContent = row.preset.n;
-        cell.appendChild(name);
+        cell.appendChild(element("span", "preset-name", row.preset.n));
         if (row.index === participants.hardest_preset) {
-          cell.append(" ", UI.tag("hardest", "Hardest", `Highest DNF rate among presets with ${participants.preset_min_races}+ races`));
+          cell.append(" ", UI.hardestTag());
         }
       },
     },

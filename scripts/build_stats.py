@@ -7,7 +7,6 @@ import argparse
 import bisect
 import calendar
 import math
-import re
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -15,32 +14,27 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 # Supports both `python3 scripts/build_stats.py` and `from scripts import build_stats`.
 try:
     from scripts import (
-        badge_overrides,
         comment_stats,
+        overrides,
         participant_stats,
         pokemon_avatars,
         race_archive,
-        race_overrides,
         racer_bios,
         schedule_archive,
-        season_names,
         season_ratings,
     )
 except ImportError:
-    import badge_overrides
     import comment_stats
+    import overrides
     import participant_stats
     import pokemon_avatars
     import race_archive
-    import race_overrides
     import racer_bios
     import schedule_archive
-    import season_names
     import season_ratings
 
 
@@ -48,10 +42,27 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "site" / "data"
 OUTPUT_PATH = DATA_DIR / "race-stats.json"
 PARTICIPANTS_OUTPUT_PATH = DATA_DIR / "participants.json"
 COMMENTS_OUTPUT_PATH = DATA_DIR / "comments.json"
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
+BAND_CODES = {None: 0, "quiet": 1, "normal": 2, "prime": 3}
 
-SCHEDULE_TIMEZONE_NAME = "America/New_York"
-SCHEDULE_TIMEZONE = ZoneInfo(SCHEDULE_TIMEZONE_NAME)
+# Re-exported from schedule_archive so callers/tests keep a single import point.
+SCHEDULE_TIMEZONE_NAME = schedule_archive.SCHEDULE_TIMEZONE_NAME
+SCHEDULE_TIMEZONE = schedule_archive.SCHEDULE_TIMEZONE
+MODE_PATTERN = schedule_archive.MODE_PATTERN
+PRESET_PATTERN = schedule_archive.PRESET_PATTERN
+PRESET_URL_TAIL = schedule_archive.PRESET_URL_TAIL
+PRESET_SLUG_TAIL = schedule_archive.PRESET_SLUG_TAIL
+GRAB_BAG_PATTERN = schedule_archive.GRAB_BAG_PATTERN
+EXCLUDED_MODES = schedule_archive.EXCLUDED_MODES
+Classification = schedule_archive.Classification
+extract_mode = schedule_archive.extract_mode
+extract_preset = schedule_archive.extract_preset
+normalize_preset = schedule_archive.normalize_preset
+classify_race = schedule_archive.classify_race
+classify_races = schedule_archive.classify_races
+included_envelopes = schedule_archive.included_envelopes
+included_race_contexts = schedule_archive.included_race_contexts
+
 WEEKDAY_LABELS = (
     "Monday",
     "Tuesday",
@@ -75,20 +86,6 @@ MONTH_LABELS = (
     "Nov",
     "Dec",
 )
-MODE_PATTERN = re.compile(
-    r"^\s*Step\s+Ladder\s+Series\s*-\s*\[([^\[\]]+)\]",
-    re.IGNORECASE,
-)
-PRESET_PATTERN = re.compile(
-    r"^\s*Step\s+Ladder\s+Series\s*-\s*\[[^\[\]]+\][ \t]*-[ \t]*([^\n]*)",
-    re.IGNORECASE,
-)
-# Some rooms put the seed link and hash on the first line, as "Preset owner/slug - URL - (hash)".
-PRESET_URL_TAIL = re.compile(r"(?:^|\s+)(?:-\s*)?https?://.*$")
-# A room slug such as "jem041/xkeydrophunt"; crystal settings such as "7/7" have no letters.
-PRESET_SLUG_TAIL = re.compile(r"\s+(?=[\w.-]*[A-Za-z])[\w.-]+/(?=[\w.-]*[A-Za-z])[\w.-]+$")
-GRAB_BAG_PATTERN = re.compile(r"Grab Bag\s*\(", re.IGNORECASE)
-EXCLUDED_MODES = {"ladder test", "ladder_test"}
 # A weekday-hour gets a band only with at least this many scheduled races.
 # Must match BAND_MIN_SCHEDULED in site/app.js and the heatmap legend in site/index.html.
 BAND_MIN_SCHEDULED = 5
@@ -108,51 +105,6 @@ JsonObject = dict[str, Any]
 
 class DataError(RuntimeError):
     """Raised when archived data cannot produce a trustworthy aggregate."""
-
-
-def parse_started_at(value: Any) -> datetime:
-    return race_archive.parse_timestamp(value, "started_at")
-
-
-def extract_mode(info: str) -> str:
-    match = MODE_PATTERN.search(info)
-    if not match:
-        return "unknown"
-    mode = match.group(1).strip().lower()
-    return mode or "unknown"
-
-
-def _collapse_grab_bag(preset: str) -> str:
-    """Drop the parenthesized option list after "Grab Bag", nesting included."""
-    match = GRAB_BAG_PATTERN.search(preset)
-    if not match:
-        return preset
-    depth = 1
-    end = match.end()
-    while end < len(preset) and depth:
-        depth += {"(": 1, ")": -1}.get(preset[end], 0)
-        end += 1
-    return f"{preset[: match.start()]}Grab Bag{preset[end:]}"
-
-
-def extract_preset(info: str) -> str | None:
-    """Return the normalized preset named after the mode on the first line."""
-    match = PRESET_PATTERN.search(info)
-    if not match:
-        return None
-    preset = match.group(1).strip()
-    if PRESET_URL_TAIL.search(preset):
-        preset = PRESET_SLUG_TAIL.sub("", PRESET_URL_TAIL.sub("", preset))
-    return normalize_preset(preset)
-
-
-def normalize_preset(text: str) -> str | None:
-    """Return a preset name with brackets as parentheses, whitespace collapsed and
-    the Grab Bag option list dropped, or None when nothing is left."""
-    preset = text.replace("[", "(").replace("]", ")")
-    preset = " ".join(preset.split())
-    preset = " ".join(_collapse_grab_bag(preset).split())
-    return preset or None
 
 
 def slot_presets(
@@ -203,56 +155,48 @@ def _average(total: int, count: int) -> float | None:
     return total / count if count else None
 
 
-def _distribution(values: list[float], *, lower_bound: float | None = None) -> JsonObject:
+def _quartiles(values: list[float]) -> tuple[float | None, float | None]:
     if not values:
-        return {
-            "mean": None,
-            "median": None,
-            "q1": None,
-            "q3": None,
-            "ci95_low": None,
-            "ci95_high": None,
-        }
-
+        return None, None
     ordered = sorted(values)
     count = len(ordered)
-    mean = sum(ordered) / count
-    middle = count // 2
-    lower_half = ordered[:middle]
-    upper_half = ordered[(count + 1) // 2 :]
     median = statistics.median(ordered)
-    q1 = statistics.median(lower_half) if lower_half else median
-    q3 = statistics.median(upper_half) if upper_half else median
-    standard_deviation = statistics.stdev(ordered) if count > 1 else None
-    if standard_deviation is None:
-        ci95_low = None
-        ci95_high = None
-    else:
-        margin = 1.96 * standard_deviation / math.sqrt(count)
-        ci95_low = mean - margin
-        ci95_high = mean + margin
-        if lower_bound is not None:
-            ci95_low = max(lower_bound, ci95_low)
-
-    return {
-        "mean": mean,
-        "median": median,
-        "q1": q1,
-        "q3": q3,
-        "ci95_low": ci95_low,
-        "ci95_high": ci95_high,
-    }
+    lower = ordered[: count // 2]
+    upper = ordered[(count + 1) // 2 :]
+    return (
+        statistics.median(lower) if lower else median,
+        statistics.median(upper) if upper else median,
+    )
 
 
 def _entry_summary(values: list[int]) -> JsonObject:
-    distribution = _distribution(values, lower_bound=0)
+    count = len(values)
+    total = sum(values)
+    if not count:
+        return {
+            "race_count": 0,
+            "entrant_total": 0,
+            "average_racers": None,
+            "median_racers": None,
+            "ci95_low": None,
+            "ci95_high": None,
+        }
+    mean = total / count
+    median = statistics.median(values)
+    if count > 1:
+        margin = 1.96 * statistics.stdev(values) / math.sqrt(count)
+        ci95_low = max(0.0, mean - margin)
+        ci95_high = mean + margin
+    else:
+        ci95_low = None
+        ci95_high = None
     return {
-        "race_count": len(values),
-        "entrant_total": sum(values),
-        "average_racers": distribution["mean"],
-        "median_racers": distribution["median"],
-        "ci95_low": distribution["ci95_low"],
-        "ci95_high": distribution["ci95_high"],
+        "race_count": count,
+        "entrant_total": total,
+        "average_racers": mean,
+        "median_racers": median,
+        "ci95_low": ci95_low,
+        "ci95_high": ci95_high,
     }
 
 
@@ -273,57 +217,44 @@ def _date_range(started_at_values: list[datetime]) -> JsonObject | None:
     if not started_at_values:
         return None
     return {
-        "start": min(started_at_values).isoformat().replace("+00:00", "Z"),
-        "end": max(started_at_values).isoformat().replace("+00:00", "Z"),
+        "start": race_archive.format_timestamp(min(started_at_values), seconds=False),
+        "end": race_archive.format_timestamp(max(started_at_values), seconds=False),
     }
 
 
-def _assign_bands(cells: list[JsonObject]) -> None:
-    """Band each weekday-hour against the quartiles of its racers per scheduled race.
+def _slot_weekday_hourly(slots: list[JsonObject]) -> list[list[Any]]:
+    """Scheduled races per weekday and Eastern start hour as 168 positional tuples.
 
-    Only cells with at least BAND_MIN_SCHEDULED scheduled races are banded or count
-    toward the quartiles; the others get no band.
+    Each tuple is `[scheduled_count, started_count, average_racers, band_code]` at index
+    `weekday * 24 + hour`, where `band_code` maps `BAND_CODES` (0 unbanded, 1 quiet,
+    2 normal, 3 prime). Quartiles are computed on unrounded averages before rounding to
+    4 decimal places for serialization.
     """
-    eligible = [cell for cell in cells if cell["scheduled_count"] >= BAND_MIN_SCHEDULED]
-    quartiles = _distribution([cell["average_racers"] for cell in eligible])
-    for cell in cells:
-        if cell["scheduled_count"] < BAND_MIN_SCHEDULED:
-            cell["band"] = None
-        elif cell["average_racers"] >= quartiles["q3"]:
-            cell["band"] = "prime"
-        elif cell["average_racers"] <= quartiles["q1"]:
-            cell["band"] = "quiet"
-        else:
-            cell["band"] = "normal"
-
-
-def _slot_weekday_hourly(slots: list[JsonObject]) -> list[JsonObject]:
-    """Scheduled races per weekday and Eastern start hour, banded."""
     cells: dict[tuple[int, int], list[JsonObject]] = {
         (weekday, hour): [] for weekday in range(7) for hour in range(24)
     }
     for slot in slots:
         local = slot["local_started_at"]
         cells[(local.weekday(), local.hour)].append(slot)
-    output = []
-    for (weekday, hour), items in cells.items():
-        entrant_total = sum(slot["racers"] for slot in items)
-        output.append(
-            {
-                "weekday": weekday,
-                "weekday_label": WEEKDAY_LABELS[weekday],
-                "hour": hour,
-                "scheduled_count": len(items),
-                "started_count": sum(slot["started"] for slot in items),
-                "average_racers": _average(entrant_total, len(items)),
-            }
-        )
-    _assign_bands(output)
+    rows = []
+    for items in cells.values():
+        scheduled = len(items)
+        started = sum(slot["started"] for slot in items)
+        avg = _average(sum(slot["racers"] for slot in items), scheduled)
+        rows.append((scheduled, started, avg))
+    q1, q3 = _quartiles([avg for scheduled, _started, avg in rows if scheduled >= BAND_MIN_SCHEDULED])
+    output: list[list[Any]] = []
+    for scheduled, started, avg in rows:
+        if scheduled < BAND_MIN_SCHEDULED:
+            band = None
+        elif avg >= q3:
+            band = "prime"
+        elif avg <= q1:
+            band = "quiet"
+        else:
+            band = "normal"
+        output.append([scheduled, started, None if avg is None else round(avg, 4), BAND_CODES[band]])
     return output
-
-
-def _slot_summary(slots: list[JsonObject]) -> JsonObject:
-    return {"weekday_hourly": _slot_weekday_hourly(slots)}
 
 
 def _season_summary(
@@ -592,13 +523,13 @@ def _monthly_turnout(
     fired_races: Counter[str] = Counter()
     for record in records:
         local_date = record["local_started_at"].date()
-        month_id = month_period(local_date)["id"]
+        month_id = f"{local_date.year}-{local_date.month:02d}"
         month_values[month_id].append(record["entrants_count"])
         if local_date in scheduled_days:
             scheduled_entries[month_id] += record["entrants_count"]
             if record["name"] in joined_races:
                 fired_races[month_id] += 1
-    scheduled_day_counts = Counter(month_period(day)["id"] for day in scheduled_days)
+    scheduled_day_counts = Counter(f"{day.year}-{day.month:02d}" for day in scheduled_days)
 
     monthly = []
     year, month = archive_start.year, archive_start.month
@@ -649,74 +580,6 @@ def _period_coverage(
     }
 
 
-def classify_race(
-    race: JsonObject, spans: list[schedule_archive.SeasonSpan]
-) -> tuple[JsonObject | None, tuple[str, str] | None]:
-    """Return a race's mode and timing context, or the reason it is excluded.
-
-    `spans` are the seasons' spans (`schedule_archive.season_spans`); a race that
-    started in a break between them is excluded.
-    """
-    status = race.get("status")
-    status_value = status.get("value") if isinstance(status, dict) else None
-    if status_value != "finished":
-        return None, ("status", str(status_value or "missing"))
-
-    try:
-        started_at = parse_started_at(race.get("started_at"))
-    except (TypeError, ValueError):
-        return None, ("invalid", "invalid_started_at")
-
-    local_started_at = started_at.astimezone(SCHEDULE_TIMEZONE)
-
-    entrants_count = race.get("entrants_count")
-    if (
-        not isinstance(entrants_count, int)
-        or isinstance(entrants_count, bool)
-        or entrants_count < 0
-    ):
-        return None, ("invalid", "invalid_entrants_count")
-
-    info = race.get("info")
-    if not isinstance(info, str):
-        return None, ("invalid", "invalid_info")
-
-    mode = extract_mode(info)
-    if mode in EXCLUDED_MODES:
-        return None, ("mode", mode)
-
-    if schedule_archive.in_season_break(started_at, spans):
-        return None, ("season_break", "season_break")
-
-    return {
-        "race": race,
-        "started_at": started_at,
-        "local_started_at": local_started_at,
-        "entrants_count": entrants_count,
-        "mode": mode,
-        "preset": extract_preset(info),
-    }, None
-
-
-Classification = tuple[JsonObject | None, tuple[str, str] | None]
-
-
-def classify_races(
-    races: list[JsonObject], spans: list[schedule_archive.SeasonSpan]
-) -> list[Classification]:
-    """Return `classify_race` for every race, in order, so one build classifies each race once."""
-    return [classify_race(race, spans) for race in races]
-
-
-def included_envelopes(
-    envelopes: list[JsonObject], spans: list[schedule_archive.SeasonSpan]
-) -> list[JsonObject]:
-    """Return the archive envelopes whose races pass the dashboard filters."""
-    return _included_envelopes(
-        envelopes, classify_races([envelope["race"] for envelope in envelopes], spans)
-    )
-
-
 def _included_envelopes(
     envelopes: list[JsonObject], classified: list[Classification]
 ) -> list[JsonObject]:
@@ -725,13 +588,6 @@ def _included_envelopes(
         for envelope, (context, _reason) in zip(envelopes, classified, strict=True)
         if context is not None
     ]
-
-
-def included_race_contexts(
-    races: list[JsonObject], spans: list[schedule_archive.SeasonSpan]
-) -> list[JsonObject]:
-    """Return the context for every race that passes the dashboard filters."""
-    return _included_contexts(classify_races(races, spans))
 
 
 def _included_contexts(classified: list[Classification]) -> list[JsonObject]:
@@ -887,7 +743,7 @@ def _aggregate_classified(
         if slot.pulled:
             pulled_count += 1
             continue
-        period_id = quarter_period(local_started_at)["id"]
+        period_id = f"{local_started_at.year}-Q{(local_started_at.month - 1) // 3 + 1}"
         if period_id not in period_metadata:
             raise DataError(
                 f"Schedule slot {slot.row['id']} falls in {period_id}, "
@@ -920,7 +776,7 @@ def _aggregate_classified(
             | _period_coverage(
                 period_metadata[period_id], records, archive_start, archive_end
             )
-            | _slot_summary(period_slots[period_id])
+            | {"weekday_hourly": _slot_weekday_hourly(period_slots[period_id])}
         )
 
     seasons, season_diagnostics = _season_summary(
@@ -939,7 +795,7 @@ def _aggregate_classified(
 
     stats = {
         "schema_version": SCHEMA_VERSION,
-        "generated_at": generated.isoformat().replace("+00:00", "Z"),
+        "generated_at": race_archive.format_timestamp(generated, seconds=False),
         "source_url": race_archive.SOURCE_URL,
         "timezone": {
             "label": "Eastern Time",
@@ -955,12 +811,12 @@ def _aggregate_classified(
                 [record["started_at"] for record in included_records]
             ),
             "schedule_counted_through": (
-                counted_through.astimezone(UTC).isoformat().replace("+00:00", "Z")
+                race_archive.format_timestamp(counted_through, seconds=False)
                 if counted_through
                 else None
             ),
         },
-        **_slot_summary(slot_records),
+        "weekday_hourly": _slot_weekday_hourly(slot_records),
         "seasons": seasons,
         "periods": periods,
         "monthly": _monthly_turnout(
@@ -993,13 +849,13 @@ class ArchiveInputs:
     schedule: list[JsonObject]
     modes: list[JsonObject]
     ledgers: dict[int, season_ratings.Ledger]
-    disqualifications: list[race_overrides.Disqualification]
+    disqualifications: list[overrides.Disqualification]
 
 
 def load_archive_inputs(
     archive_dir: Path,
     ledger_dir: Path | None = None,
-    race_overrides_path: Path = race_overrides.OVERRIDES_PATH,
+    race_overrides_path: Path = overrides.RACE_OVERRIDES_PATH,
 ) -> ArchiveInputs:
     """Read the archive, its schedule, the season ledgers and the race overrides,
     refusing an empty archive or schedule."""
@@ -1019,7 +875,7 @@ def load_archive_inputs(
         season_ratings.ledger_dir_for(archive_dir) if ledger_dir is None else ledger_dir
     )
     return ArchiveInputs(
-        envelopes, schedule, modes, ledgers, race_overrides.load(race_overrides_path)
+        envelopes, schedule, modes, ledgers, overrides.load_race_overrides(race_overrides_path)
     )
 
 
@@ -1030,15 +886,15 @@ def build(
     comments_output_path: Path = COMMENTS_OUTPUT_PATH,
     pokemon_dir: Path = pokemon_avatars.POKEMON_DIR,
     ledger_dir: Path | None = None,
-    season_names_path: Path = season_names.NAMES_PATH,
-    badge_overrides_path: Path = badge_overrides.OVERRIDES_PATH,
-    race_overrides_path: Path = race_overrides.OVERRIDES_PATH,
+    season_names_path: Path = overrides.SEASON_NAMES_PATH,
+    badge_overrides_path: Path = overrides.BADGE_OVERRIDES_PATH,
+    race_overrides_path: Path = overrides.RACE_OVERRIDES_PATH,
     inputs: ArchiveInputs | None = None,
 ) -> tuple[JsonObject, JsonObject, JsonObject]:
     """Build and write the three datasets. It reads the season ledgers in `ledger_dir`,
     by default the one beside the archive, and never writes one. Every dataset reads
     the races with the disqualifications in `race_overrides_path` applied (see
-    `race_overrides.apply`).
+    `overrides.apply_race_overrides`).
 
     `inputs` is `load_archive_inputs` of the same archive, when the caller has it."""
     if inputs is None:
@@ -1047,7 +903,7 @@ def build(
     modes = inputs.modes
     generated_at = datetime.now(UTC)
     spans = schedule_archive.season_spans(schedule)
-    envelopes = race_overrides.apply(
+    envelopes = overrides.apply_race_overrides(
         inputs.envelopes, inputs.disqualifications, spans, inputs.ledgers
     )
     races = [envelope["race"] for envelope in envelopes]
@@ -1073,10 +929,11 @@ def build(
         bios=racer_bios.load_racer_bios(archive_dir),
         pokemon=pokemon_avatars.load_catalogue(pokemon_dir),
         schedule=schedule,
+        spans=spans,
         ledgers=inputs.ledgers,
         schedule_modes=modes,
-        season_names=season_names.load(season_names_path),
-        badge_overrides=badge_overrides.load(badge_overrides_path),
+        season_names=overrides.load_season_names(season_names_path),
+        badge_overrides=overrides.load_badge_overrides(badge_overrides_path),
         featured_barred=frozenset(
             disqualification.racer for disqualification in inputs.disqualifications
         ),
@@ -1153,7 +1010,7 @@ def main() -> int:
                 rows=inputs.schedule,
                 envelopes=inputs.envelopes,
                 ledgers=inputs.ledgers,
-                disqualified=race_overrides.by_season(inputs.disqualifications),
+                disqualified=overrides.disqualified_by_season(inputs.disqualifications),
             )
             if args.lock_seasons
             else []
@@ -1165,9 +1022,9 @@ def main() -> int:
         participant_stats.ParticipantDataError,
         comment_stats.CommentDataError,
         season_ratings.SeasonLedgerError,
-        season_names.SeasonNamesError,
-        badge_overrides.BadgeOverridesError,
-        race_overrides.RaceOverridesError,
+        overrides.SeasonNamesError,
+        overrides.BadgeOverridesError,
+        overrides.RaceOverridesError,
     ) as error:
         print(f"Data build failed: {error}", file=sys.stderr)
         return 1

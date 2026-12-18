@@ -8,6 +8,7 @@ import statistics
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Mapping
 from datetime import date
+from pathlib import Path
 from typing import Any, NamedTuple
 
 # Supports both `python3 scripts/build_stats.py` and `from scripts import highlights`.
@@ -131,6 +132,7 @@ TAG_KINDS = (
 )
 
 BADGE_IMAGE_DIR = "assets/badges"
+BADGE_ASSETS_DIR = Path(__file__).resolve().parents[1] / "site" / BADGE_IMAGE_DIR
 
 JsonObject = dict[str, Any]
 
@@ -157,9 +159,11 @@ def format_duration(seconds: float) -> str:
     return f"{whole // 3600}:{whole % 3600 // 60:02d}:{whole % 60:02d}"
 
 
-def badge_image_paths(badge_id: str) -> tuple[str, str]:
-    """Site-relative paths of a badge's animated image and its still."""
-    return f"{BADGE_IMAGE_DIR}/{badge_id}.webp", f"{BADGE_IMAGE_DIR}/{badge_id}-still.webp"
+def badge_image_paths(badge_id: str) -> tuple[str, str | None]:
+    """Site-relative paths of a badge's image and its still (None when static)."""
+    still_file = BADGE_ASSETS_DIR / f"{badge_id}-still.webp"
+    still = f"{BADGE_IMAGE_DIR}/{badge_id}-still.webp" if still_file.is_file() else None
+    return f"{BADGE_IMAGE_DIR}/{badge_id}.webp", still
 
 
 class _Run:
@@ -186,6 +190,9 @@ class _Run:
 
     def best_value(self) -> list[int] | None:
         return list(self.best) if self.best else None
+
+    def best_length(self) -> int:
+        return self.best[0] if self.best else 0
 
     def current_value(self) -> list[int] | None:
         return [self.length, self.start, self.end] if self.length else None
@@ -305,17 +312,7 @@ class _Moment(NamedTuple):
     n: int
     ordinal: int
     last_ordinal: int | None
-    snipers: set[int]
-    sniped: set[int]
-    god_route: set[int]
-    big_routing: set[int]
-    upsetti: set[int]
-    big_brain: set[int]
-    middle: set[int]
-    step_letter: set[int]
-    rettel_pets: set[int]
-    lanterne_rouge: set[int]
-    retimed: set[int]
+    race_awards: dict[str, set[int]]
 
 
 class Badge(NamedTuple):
@@ -365,12 +362,21 @@ def medal(place: int, field: int) -> str | None:
     return None
 
 
-def _best_run(kind: str) -> Callable[[_Player], int]:
-    return lambda state: (state.runs[kind].best or (0,))[0]
-
-
 def _current_run(kind: str) -> Callable[[_Player], int]:
     return lambda state: state.runs[kind].length
+
+
+def _race_award(name: str) -> Callable[[_Moment], bool]:
+    return lambda m: m.player in m.race_awards.get(name, ())
+
+
+def _mode_badge(badge_id: str, label: str, mode: str, target: int) -> Badge:
+    if target == 1:
+        article = "an" if mode[0].lower() in "aeiou" else "a"
+        desc = f"Finish {article} {mode} race."
+    else:
+        desc = f"Finish {target} {mode} races."
+    return Badge(badge_id, label, desc, target, progress=_mode_finishes(mode), mode=mode)
 
 
 def _week(ordinal: int) -> int:
@@ -563,21 +569,21 @@ BADGES = (
         "sniper",
         "Sniper",
         f"Win by less than {PHOTO_MAX_MARGIN:g} seconds.",
-        earned=lambda m: m.player in m.snipers,
+        earned=_race_award("sniper"),
         repeatable=True,
     ),
     Badge(
         "sniped",
         "Sniped!",
         f"Finish 2nd, less than {PHOTO_MAX_MARGIN:g} seconds behind the winner.",
-        earned=lambda m: m.player in m.sniped,
+        earned=_race_award("sniped"),
         repeatable=True,
     ),
     Badge(
         "retime",
         "RETIME",
         f"Finish less than {RETIME_MAX_GAP:g} second from another racer.",
-        earned=lambda m: m.player in m.retimed,
+        earned=_race_award("retime"),
         repeatable=True,
     ),
     Badge(
@@ -599,7 +605,7 @@ BADGES = (
         "God Route",
         f"Win by more than {GOD_ROUTE_MIN_MARGIN // 60} minutes in a field of "
         f"{GOD_ROUTE_MIN_FIELD} or more while not its top-rated racer.",
-        earned=lambda m: m.player in m.god_route,
+        earned=_race_award("god_route"),
         repeatable=True,
     ),
     Badge(
@@ -607,7 +613,7 @@ BADGES = (
         "Big Routing",
         f"Win by more than {BIG_ROUTING_MIN_MARGIN // 60} minutes in a field of "
         f"{BIG_ROUTING_MIN_FIELD} or more as its top-rated racer.",
-        earned=lambda m: m.player in m.big_routing,
+        earned=_race_award("big_routing"),
         repeatable=True,
     ),
     Badge(
@@ -615,7 +621,7 @@ BADGES = (
         "Upsetti",
         f"Finish 2nd, {UPSETTI_MIN_MARGIN // 60} minutes or more behind the winner, in a field of "
         f"{UPSETTI_MIN_FIELD} or more as its top-rated racer.",
-        earned=lambda m: m.player in m.upsetti,
+        earned=_race_award("upsetti"),
         repeatable=True,
     ),
     Badge(
@@ -623,7 +629,7 @@ BADGES = (
         "BigBrain",
         f"Win by {BIG_BRAIN_MIN_MARGIN // 60} minutes or more in a field of "
         f"{BIG_BRAIN_MIN_FIELD} or more.",
-        earned=lambda m: m.player in m.big_brain,
+        earned=_race_award("big_brain"),
         repeatable=True,
     ),
     Badge(
@@ -633,102 +639,18 @@ BADGES = (
         earned=lambda m: m.won and m.n >= BIG_FIELD_SIZE,
         repeatable=True,
     ),
-    Badge(
-        "glitched",
-        "Glitched",
-        f"Finish a {GLITCHED_MODE} race.",
-        GLITCHED_TIERS[0],
-        progress=_mode_finishes(GLITCHED_MODE),
-        mode=GLITCHED_MODE,
-    ),
-    Badge(
-        "glitched_10",
-        "Glitched!",
-        f"Finish {GLITCHED_TIERS[1]} {GLITCHED_MODE} races.",
-        GLITCHED_TIERS[1],
-        progress=_mode_finishes(GLITCHED_MODE),
-        mode=GLITCHED_MODE,
-    ),
-    Badge(
-        "glitched_30",
-        "G1!tch3d!!!",
-        f"Finish {GLITCHED_TIERS[2]} {GLITCHED_MODE} races.",
-        GLITCHED_TIERS[2],
-        progress=_mode_finishes(GLITCHED_MODE),
-        mode=GLITCHED_MODE,
-    ),
-    Badge(
-        "glitched_100",
-        "G%!#ch@d!#?",
-        f"Finish {GLITCHED_TIERS[3]} {GLITCHED_MODE} races.",
-        GLITCHED_TIERS[3],
-        progress=_mode_finishes(GLITCHED_MODE),
-        mode=GLITCHED_MODE,
-    ),
-    Badge(
-        "the_upside_down",
-        "The Upside Down",
-        f"Finish an {INVERTED_MODE} race.",
-        INVERTED_TIERS[0],
-        progress=_mode_finishes(INVERTED_MODE),
-        mode=INVERTED_MODE,
-    ),
-    Badge(
-        "mirror_universe",
-        "Mirror Universe",
-        f"Finish {INVERTED_TIERS[1]} {INVERTED_MODE} races.",
-        INVERTED_TIERS[1],
-        progress=_mode_finishes(INVERTED_MODE),
-        mode=INVERTED_MODE,
-    ),
-    Badge(
-        "keys",
-        "Keys",
-        f"Finish a {KEYS_MODE} race.",
-        KEYS_TIERS[0],
-        progress=_mode_finishes(KEYS_MODE),
-        mode=KEYS_MODE,
-    ),
-    Badge(
-        "locksmith",
-        "Locksmith",
-        f"Finish {KEYS_TIERS[1]} {KEYS_MODE} races.",
-        KEYS_TIERS[1],
-        progress=_mode_finishes(KEYS_MODE),
-        mode=KEYS_MODE,
-    ),
-    Badge(
-        "simpler_times",
-        "Simpler Times",
-        f"Finish {SIMPLE_TIERS[0]} {SIMPLE_MODE} races.",
-        SIMPLE_TIERS[0],
-        progress=_mode_finishes(SIMPLE_MODE),
-        mode=SIMPLE_MODE,
-    ),
-    Badge(
-        "simpler_life",
-        "Simpler Life",
-        f"Finish {SIMPLE_TIERS[1]} {SIMPLE_MODE} races.",
-        SIMPLE_TIERS[1],
-        progress=_mode_finishes(SIMPLE_MODE),
-        mode=SIMPLE_MODE,
-    ),
-    Badge(
-        "had_fun",
-        "Had Fun",
-        f"Finish a {FUN_MODE} race.",
-        FUN_TIERS[0],
-        progress=_mode_finishes(FUN_MODE),
-        mode=FUN_MODE,
-    ),
-    Badge(
-        "kept_having_fun",
-        "Kept Having Fun",
-        f"Finish {FUN_TIERS[1]} {FUN_MODE} races.",
-        FUN_TIERS[1],
-        progress=_mode_finishes(FUN_MODE),
-        mode=FUN_MODE,
-    ),
+    _mode_badge("glitched", "Glitched", GLITCHED_MODE, GLITCHED_TIERS[0]),
+    _mode_badge("glitched_10", "Glitched!", GLITCHED_MODE, GLITCHED_TIERS[1]),
+    _mode_badge("glitched_30", "G1!tch3d!!!", GLITCHED_MODE, GLITCHED_TIERS[2]),
+    _mode_badge("glitched_100", "G%!#ch@d!#?", GLITCHED_MODE, GLITCHED_TIERS[3]),
+    _mode_badge("the_upside_down", "The Upside Down", INVERTED_MODE, INVERTED_TIERS[0]),
+    _mode_badge("mirror_universe", "Mirror Universe", INVERTED_MODE, INVERTED_TIERS[1]),
+    _mode_badge("keys", "Keys", KEYS_MODE, KEYS_TIERS[0]),
+    _mode_badge("locksmith", "Locksmith", KEYS_MODE, KEYS_TIERS[1]),
+    _mode_badge("simpler_times", "Simpler Times", SIMPLE_MODE, SIMPLE_TIERS[0]),
+    _mode_badge("simpler_life", "Simpler Life", SIMPLE_MODE, SIMPLE_TIERS[1]),
+    _mode_badge("had_fun", "Had Fun", FUN_MODE, FUN_TIERS[0]),
+    _mode_badge("kept_having_fun", "Kept Having Fun", FUN_MODE, FUN_TIERS[1]),
     Badge(
         "jet_seed",
         "Jet Seed",
@@ -783,22 +705,8 @@ BADGES = (
         f"Enter a {MYSTERY_MODE} race.",
         earned=lambda m: m.mode == MYSTERY_MODE,
     ),
-    Badge(
-        "i_like_it_here",
-        "I Like It Here",
-        f"Finish {MYSTERY_TIERS[0]} {MYSTERY_MODE} races.",
-        MYSTERY_TIERS[0],
-        progress=_mode_finishes(MYSTERY_MODE),
-        mode=MYSTERY_MODE,
-    ),
-    Badge(
-        "bustin",
-        "BUSTIN'",
-        f"Finish {MYSTERY_TIERS[1]} {MYSTERY_MODE} races.",
-        MYSTERY_TIERS[1],
-        progress=_mode_finishes(MYSTERY_MODE),
-        mode=MYSTERY_MODE,
-    ),
+    _mode_badge("i_like_it_here", "I Like It Here", MYSTERY_MODE, MYSTERY_TIERS[0]),
+    _mode_badge("bustin", "BUSTIN'", MYSTERY_MODE, MYSTERY_TIERS[1]),
     Badge(
         "both_ends",
         "Both Ends",
@@ -810,14 +718,14 @@ BADGES = (
         "grocery_stick",
         "Grocery Stick",
         f"Finish in the exact middle of an odd field of {MIDDLE_MIN_FIELD} or more entrants.",
-        earned=lambda m: m.player in m.middle,
+        earned=_race_award("grocery_stick"),
         repeatable=True,
     ),
     Badge(
         "lanterne_rouge",
         "Lanterne Rouge",
         f"Finish last in a field of {LANTERNE_ROUGE_MIN_FIELD} or more where everyone finished.",
-        earned=lambda m: m.player in m.lanterne_rouge,
+        earned=_race_award("lanterne_rouge"),
         repeatable=True,
     ),
     Badge(
@@ -848,7 +756,7 @@ BADGES = (
         "Step Letter",
         f"Be in a race of {STEP_LETTER_MIN_FIELD} or more whose results are "
         "in alphabetical order, DNFs last.",
-        earned=lambda m: m.player in m.step_letter,
+        earned=_race_award("step_letter"),
         repeatable=True,
     ),
     Badge(
@@ -856,7 +764,7 @@ BADGES = (
         "Rettel Pets",
         f"Be in a race of {STEP_LETTER_MIN_FIELD} or more whose results are "
         "in reverse alphabetical order, DNFs last.",
-        earned=lambda m: m.player in m.rettel_pets,
+        earned=_race_award("rettel_pets"),
         repeatable=True,
     ),
     Badge(
@@ -1109,9 +1017,7 @@ def compute(
                         upsets += 1
 
         # Photo finish, blowout and BigBrain.
-        snipers: set[int] = set()
-        sniped: set[int] = set()
-        big_brain: set[int] = set()
+        race_awards: dict[str, set[int]] = {}
         margin: float | None = None
         if (
             winner is not None
@@ -1125,10 +1031,10 @@ def compute(
                 photos.append([ri, winner[0], runner_up[0], margin])
                 if season is not None:
                     season_photos[season].append(photos[-1])
-                snipers = {winner[0]}
-                sniped = {runner_up[0]}
+                race_awards["sniper"] = {winner[0]}
+                race_awards["sniped"] = {runner_up[0]}
             if n >= BIG_BRAIN_MIN_FIELD and margin >= BIG_BRAIN_MIN_MARGIN:
-                big_brain = {winner[0]}
+                race_awards["big_brain"] = {winner[0]}
             if n >= BLOWOUT_MIN_FIELD:
                 blowouts.append([ri, winner[0], runner_up[0], margin])
                 if season is not None:
@@ -1140,9 +1046,6 @@ def compute(
 
         # God Route, Big Routing and Upsetti need the pre-race ranking, so they run before
         # state updates.
-        god_route: set[int] = set()
-        big_routing: set[int] = set()
-        upsetti: set[int] = set()
         god_route_possible = (
             margin is not None and margin > GOD_ROUTE_MIN_MARGIN and n >= GOD_ROUTE_MIN_FIELD
         )
@@ -1155,18 +1058,20 @@ def compute(
         if god_route_possible or big_routing_possible or upsetti_possible:
             top_rated = _top_rated(states, race_ordinal, entries)
             if god_route_possible and top_rated != winner[0]:
-                god_route = {winner[0]}
+                race_awards["god_route"] = {winner[0]}
             if big_routing_possible and top_rated == winner[0]:
-                big_routing = {winner[0]}
+                race_awards["big_routing"] = {winner[0]}
             if upsetti_possible and top_rated == runner_up[0]:
-                upsetti = {runner_up[0]}
+                race_awards["upsetti"] = {runner_up[0]}
 
-        middle = _middle_finisher(entries, n)
-        lanterne_rouge = _lanterne_rouge(entries, n)
+        race_awards["grocery_stick"] = _middle_finisher(entries, n)
+        race_awards["lanterne_rouge"] = _lanterne_rouge(entries, n)
         step_letter, rettel_pets = _alphabetical_fields(entries, n, rec["names"])
+        race_awards["step_letter"] = step_letter
+        race_awards["rettel_pets"] = rettel_pets
         if step_letter:
             alphabetical_races += 1
-        retimed = _retimed(timed)
+        race_awards["retime"] = _retimed(timed)
         # A DNF against the only other racer, who finished, neither extends nor ends a finish run.
         excused_dnf = n == EXCUSED_DNF_FIELD and any(_is_finisher(e[1], e[2]) for e in entries)
 
@@ -1289,17 +1194,7 @@ def compute(
                 n,
                 race_ordinal,
                 last_ordinal,
-                snipers,
-                sniped,
-                god_route,
-                big_routing,
-                upsetti,
-                big_brain,
-                middle,
-                step_letter,
-                rettel_pets,
-                lanterne_rouge,
-                retimed,
+                race_awards,
             )
             for badge in BADGES:
                 held = badge.id in state.badges
@@ -1329,7 +1224,7 @@ def compute(
                         repeats.append([player, badge.id, state.badge_counts[badge.id]])
                 if not held:
                     state.badges[badge.id] = ri
-                    if badge.id != "first_blood":
+                    if badge.id != "first_blood" or by_hand:
                         tags["badge"].append(["badge", player, badge.id])
 
             state.mean = ratings.post[ri][position][0]
@@ -1472,10 +1367,11 @@ def compute(
                 "target": targets[badge.id],
                 "repeatable": badge.repeatable,
                 "item_kind": badge.item_kind,
-                "image": badge_image_paths(badge.id)[0],
-                "still": badge_image_paths(badge.id)[1],
+                "image": image,
+                **({"still": still} if still is not None else {}),
             }
             for badge in BADGES
+            for image, still in (badge_image_paths(badge.id),)
         ],
         "records": records_out,
         "preset_stats": preset_stats,
@@ -1540,12 +1436,11 @@ def _racer_stats(
     for a, b in pair_counts:
         opponents[a].add(b)
         opponents[b].add(a)
-    runs = {kind: _best_run(kind) for kind in STREAK_KINDS}
     return {
         "wins": {i: s.wins for i, s in states.items()},
-        "win_streak": {i: runs["win"](s) for i, s in states.items()},
-        "podium_streak": {i: runs["podium"](s) for i, s in states.items()},
-        "finish_streak": {i: runs["finish"](s) for i, s in states.items()},
+        "win_streak": {i: s.runs["win"].best_length() for i, s in states.items()},
+        "podium_streak": {i: s.runs["podium"].best_length() for i, s in states.items()},
+        "finish_streak": {i: s.runs["finish"].best_length() for i, s in states.items()},
         "races": {i: s.races for i, s in states.items()},
         "daily": {i: daily[i][0][0] for i in states},
         "pbs": {i: sum(len(steps) - 1 for steps in s.pbs.values()) for i, s in states.items()},
@@ -1967,7 +1862,7 @@ def _facts(
         )
 
     weekdays: Counter[str] = Counter()
-    for race_date, races_on_date in Counter(r["d"] for r in records).items():
+    for race_date, races_on_date in day_races.items():
         weekdays[WEEKDAYS[date.fromisoformat(race_date).weekday()]] += races_on_date
     if weekdays:
         weekday, races = min(

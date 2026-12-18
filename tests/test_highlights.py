@@ -988,37 +988,41 @@ class BadgeTests(unittest.TestCase):
             "big_brain", self.badges([self.margin_race(margin=900.0, field=8, day=0)], player=1)
         )
 
-    def test_glitched_tiers_count_finishes_in_the_glitched_mode(self):
-        glitched = [record([done(0, 1, 3000.0)], mode=1, day=day) for day in range(100)]
-        records = [record([dnf(0), done(1, 1, 3000.0)], mode=1)] + solo_finishes(5) + glitched
-        badges = self.badges(records, modes=GLITCHED_MODES)
-        self.assertEqual(
-            {id: ri for id, ri in badges.items() if id.startswith("glitched")},
-            {"glitched": 6, "glitched_10": 15, "glitched_30": 35, "glitched_100": 105},
+    def test_mode_finish_tier_badges_count_finishes_in_their_mode(self):
+        cases = (
+            (
+                GLITCHED_MODES,
+                tuple(zip(("glitched", "glitched_10", "glitched_30", "glitched_100"), highlights.GLITCHED_TIERS)),
+            ),
+            (
+                INVERTED_MODES,
+                tuple(zip(("the_upside_down", "mirror_universe"), highlights.INVERTED_TIERS)),
+            ),
+            (
+                MYSTERY_MODES,
+                tuple(zip(("i_like_it_here", "bustin"), highlights.MYSTERY_TIERS)),
+            ),
+            (KEYS_MODES, tuple(zip(("keys", "locksmith"), highlights.KEYS_TIERS))),
+            (SIMPLE_MODES, tuple(zip(("simpler_times", "simpler_life"), highlights.SIMPLE_TIERS))),
+            (FUN_MODES, tuple(zip(("had_fun", "kept_having_fun"), highlights.FUN_TIERS))),
         )
-
-    def test_glitched_ignores_other_modes(self):
-        self.assertNotIn("glitched", self.badges(solo_finishes(3), modes=GLITCHED_MODES))
-
-    def test_inverted_tiers_count_finishes_in_the_inverted_mode(self):
-        inverted = [record([done(0, 1, 3000.0)], mode=1, day=day) for day in range(30)]
-        records = [record([dnf(0), done(1, 1, 3000.0)], mode=1)] + solo_finishes(5) + inverted
-        badges = self.badges(records, modes=INVERTED_MODES)
-        self.assertEqual(badges["the_upside_down"], 6)
-        self.assertEqual(badges["mirror_universe"], 35)
-        short = run(records[:-1], modes=INVERTED_MODES)["players"][0]
-        self.assertNotIn("mirror_universe", short["badges"])
-        self.assertEqual(short["progress"]["mirror_universe"], 29)
-
-    def test_mystery_tiers_count_finishes_in_the_mystery_mode(self):
-        mystery = [record([done(0, 1, 3000.0)], mode=1, day=day) for day in range(30)]
-        records = [record([dnf(0), done(1, 1, 3000.0)], mode=1)] + solo_finishes(5) + mystery
-        badges = self.badges(records, modes=MYSTERY_MODES)
-        self.assertEqual(badges["i_like_it_here"], 15)
-        self.assertEqual(badges["bustin"], 35)
-        short = run(records[:15], modes=MYSTERY_MODES)["players"][0]
-        self.assertNotIn("i_like_it_here", short["badges"])
-        self.assertEqual(short["progress"]["i_like_it_here"], 9)
+        for modes, tiers in cases:
+            with self.subTest(mode=modes[1]):
+                max_target = tiers[-1][1]
+                # A DNF in the mode and finishes elsewhere don't count.
+                prefix = [record([dnf(0), done(1, 1, 3000.0)], mode=1)] + solo_finishes(3)
+                finishes = [
+                    record([done(0, 1, 3000.0 + day)], mode=1, day=day)
+                    for day in range(max_target)
+                ]
+                badges = self.badges(prefix + finishes, modes=modes)
+                for badge_id, target in tiers:
+                    self.assertEqual(badges[badge_id], len(prefix) + target - 1)
+                self.assertNotIn(tiers[0][0], self.badges(prefix, modes=modes))
+                high_id, high_target = tiers[-1]
+                short = run(prefix + finishes[:-1], modes=modes)["players"][0]
+                self.assertNotIn(high_id, short["badges"])
+                self.assertEqual(short["progress"][high_id], high_target - 1)
 
     def test_what_counts_any_mystery_entry(self):
         records = [record([done(0, 1, 3000.0)]), record([dnf(0), done(1, 1, 3000.0)], mode=1)]
@@ -1718,27 +1722,6 @@ class BadgeTests(unittest.TestCase):
             result = run([race])
             for player in range(11):
                 self.assertNotIn("lanterne_rouge", result["players"][player]["badges"])
-
-    def test_keys_simple_and_fun_tiers_count_finishes_in_their_mode(self):
-        cases = (
-            (KEYS_MODES, "keys", "locksmith", highlights.KEYS_TIERS),
-            (SIMPLE_MODES, "simpler_times", "simpler_life", highlights.SIMPLE_TIERS),
-            (FUN_MODES, "had_fun", "kept_having_fun", highlights.FUN_TIERS),
-        )
-        for modes, low, high, (low_target, high_target) in cases:
-            with self.subTest(mode=modes[1]):
-                finishes = [
-                    record([done(0, 1, 3000.0 + day)], mode=1, day=day)
-                    for day in range(high_target)
-                ]
-                # A DNF in the mode and finishes elsewhere don't count.
-                records = [record([dnf(0), done(1, 1, 3000.0)], mode=1)] + solo_finishes(3)
-                badges = self.badges(records + finishes, modes=modes)
-                self.assertEqual(badges[low], 4 + low_target - 1)
-                self.assertEqual(badges[high], 4 + high_target - 1)
-                short = run(records + finishes[:-1], modes=modes)["players"][0]
-                self.assertNotIn(high, short["badges"])
-                self.assertEqual(short["progress"][high], high_target - 1)
 
 
 class UpsetTests(unittest.TestCase):

@@ -10,8 +10,8 @@
 |---|---|---|---|---|
 | Code | `tests/`, on inputs the test builds | script and page logic | `pages.yml`, locally | Yes |
 | Committed | `Committed*` classes in `tests/` | `archive/`, `season-ratings/` and the files `site/` publishes | `update-data.yml` before it commits, `pages.yml` | Yes |
-| Analysis | `tests/analyses/` | the standalone analyses in [analyses.md](analyses.md) | `analysis-tests.yml`, locally | No |
-| Monitor | `tests/analyses/test_rating_monitors.py`, the planner's `CommittedDataTests` | statistics and upstream drift on the growing archive | the weekly `analysis-tests.yml` run | No; a failure is the alert |
+| Analysis | `tests/analyses/` | the standalone analysis in [analyses.md](analyses.md) | locally | No |
+| Monitor | `tests/analyses/test_rating_monitors.py`, the planner's `CommittedDataTests` | statistics and upstream drift on the growing archive | locally | No; a failure is the alert |
 
 `python3 -m unittest discover -s tests -k Committed` runs the Committed tier alone, as the bot does.
 
@@ -19,7 +19,7 @@
 
 1. **Does it read the archive, or a file the bot rewrites?** Put it in a `Committed*` class in `tests/`. It asserts a rule that holds for every archive (a privacy promise, a schema, a rule 8 invariant), never a statistic.
 2. **Does it check a script or the page?** Put it in `tests/`, on inputs the test builds. Production code that an analysis also uses (`schedule_archive.join_races`, the season rule) is tested here, once.
-3. **Does it cover a standalone analysis, or a statistic over the growing archive?** Put it in `tests/analyses/`. A statistic there fails the weekly run, not a deploy.
+3. **Does it cover a standalone analysis, or a statistic over the growing archive?** Put it in `tests/analyses/`. A statistic there never blocks a deploy.
 
 ## Rules for every test
 
@@ -44,11 +44,11 @@
 
 | Suite | Budget |
 |---|---|
-| Production, warm | about 10 s; no single test over 5 s |
+| Production, warm | about 5–10 s; no single test over 5 s |
 | Committed tier | under 10 s |
-| Analysis | about a minute; no single test over 10 s |
+| Analysis | about 15 s; no single test over 10 s |
 
-The workflows print the ten slowest tests (`--durations 10`, which needs Python 3.12 or newer). When a test breaks its budget, share its slow setup through `setUpClass` or a cached fixture. Don't cut coverage.
+`pages.yml` prints the ten slowest tests (`--durations 10`, which needs Python 3.12 or newer). When a test breaks its budget, share its slow setup through `setUpClass` or a cached fixture in `tests/fixtures.py`. Don't cut coverage.
 
 ## Before handing back
 

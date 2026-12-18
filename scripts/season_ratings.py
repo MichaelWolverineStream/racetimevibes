@@ -36,6 +36,7 @@ LEDGER_SCHEMA_VERSION = 1
 # Every ledger's keys. A ledger may add `disqualified` (see `ledger_payload`).
 LEDGER_KEYS = frozenset({"schema_version", "season", "start", "end", "rating", "races"})
 LEDGER_FILE = re.compile(r"season-(\d+)\.json")
+RACE_PREFIX = "alttpr-ladder/"
 # A season locks only once this many slots follow the next season's start and none of
 # them is the season's own. A misfiled slot that put the next season's start too early
 # would be followed by the season's own slots, so it can never fix a wrong boundary.
@@ -221,6 +222,11 @@ def lock_reason(
     return None
 
 
+def _archived_race(archived: Mapping[str, JsonObject], slug: str) -> JsonObject:
+    """Return the archived race for a published `race["r"]` (full name or stripped slug)."""
+    return archived[slug] if slug in archived else archived[f"{RACE_PREFIX}{slug}"]
+
+
 def lock_seasons(
     ledger_dir: Path,
     participants: JsonObject,
@@ -245,24 +251,40 @@ def lock_seasons(
     races = participants["races"]
     if not races:
         return []
+    # Races in participants["races"] are sorted chronologically by (started_at, name),
+    # and carry exact started_at in the archive envelope.
     newest_started_at = max(
-        race_archive.parse_timestamp(archived[race["r"]]["started_at"], "started_at")
-        for race in races
+        (
+            race_archive.parse_timestamp(_archived_race(archived, race["r"])["started_at"], "started_at")
+            for race in (races[-1:] if all("u" in r for r in races) else races)
+        )
     )
+    if all("u" in r for r in races):
+        newest_u = max(r["u"] for r in races)
+        newest_started_at = max(
+            race_archive.parse_timestamp(_archived_race(archived, race["r"])["started_at"], "started_at")
+            for race in races
+            if race["u"] == newest_u
+        )
     span_starts = dict(starts)
     outcomes: list[tuple[int, str | None]] = []
     for season in sorted({race["s"] for race in races if "s" in race} - set(ledgers)):
         season_races = [race for race in races if race.get("s") == season]
+        archived_season_races = [_archived_race(archived, race["r"]) for race in season_races]
         reason = lock_reason(
             season,
             starts,
             rows,
-            [archived[race["r"]] for race in season_races],
+            archived_season_races,
             newest_started_at,
             now,
         )
         if reason is None:
             end = next(start for number, start in starts if number > season)
+            full_names = {
+                race["r"]: archived_race["name"]
+                for race, archived_race in zip(season_races, archived_season_races, strict=True)
+            }
             write_ledger(
                 ledger_dir,
                 ledger_payload(
@@ -272,6 +294,7 @@ def lock_seasons(
                     participants,
                     season_races,
                     disqualified.get(season, frozenset()),
+                    race_names=full_names,
                 ),
             )
         outcomes.append((season, reason))
@@ -285,6 +308,8 @@ def ledger_payload(
     participants: JsonObject,
     races: list[JsonObject],
     disqualified: frozenset[str] = frozenset(),
+    *,
+    race_names: Mapping[str, str] | None = None,
 ) -> JsonObject:
     """Return a season's ledger from the published payload's races of that season.
 
@@ -297,12 +322,12 @@ def ledger_payload(
     payload = {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "season": season,
-        "start": race_archive._format_timestamp(start),
-        "end": race_archive._format_timestamp(end),
+        "start": race_archive.format_timestamp(start),
+        "end": race_archive.format_timestamp(end),
         "rating": participants["rating"],
         "races": [
             {
-                "r": race["r"],
+                "r": (race_names or {}).get(race["r"], race["r"]),
                 "mode": modes[race["m"]],
                 "e": [[players[entry[0]]["id"], entry[6], entry[7]] for entry in race["e"]],
             }
@@ -367,17 +392,13 @@ def load_ledgers(directory: Path) -> dict[int, Ledger]:
     return ledgers
 
 
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def parse_ledger(payload: Any, label: str) -> Ledger:
     """Validate a ledger's JSON and return it, or raise SeasonLedgerError."""
     if (
         not isinstance(payload, dict)
         or set(payload) - {"disqualified"} != LEDGER_KEYS
         or payload["schema_version"] != LEDGER_SCHEMA_VERSION
-        or not _is_int(payload["season"])
+        or not race_archive.is_int(payload["season"])
         or payload["season"] < 1
         or not isinstance(payload["rating"], dict)
         or not isinstance(payload["races"], list)
@@ -408,8 +429,8 @@ def parse_ledger(payload: Any, label: str) -> Ledger:
                 not isinstance(entry, list)
                 or len(entry) != 3
                 or not isinstance(entry[0], str)
-                or not _is_int(entry[1])
-                or not _is_int(entry[2])
+                or not race_archive.is_int(entry[1])
+                or not race_archive.is_int(entry[2])
                 or entry[0] in points
             ):
                 raise SeasonLedgerError(f"{label} race {race['r']} has a malformed entry")

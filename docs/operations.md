@@ -24,11 +24,11 @@ Options:
 
 ## Versioning static assets
 
-Run `python3 scripts/version_assets.py` after editing `site/index.html` or any file in `VERSIONED_ASSETS`. It hashes them into one token, rewrites every reference to `asset?v=<token>` and writes `site/version.json`. A deploy therefore changes the asset URLs, so browsers never use a stale cached copy, and an open page reloads onto the new version (see [Automatic updates](dashboard.md#automatic-updates)).
+Run `python3 scripts/version_assets.py` after editing `site/index.html` or any local `.css` or `.js` file in `site/`. It auto-discovers every local `.css` and `.js` reference in `site/index.html`, hashes `index.html` and those files into one token, rewrites every reference to `asset?v=<token>` and writes `site/version.json`. A deploy therefore changes the asset URLs, so browsers never use a stale cached copy, and an open page reloads onto the new version (see [Automatic updates](dashboard.md#automatic-updates)).
 
 - `--check` reports staleness without writing, and a test runs the same check.
 - `--site` points it at another site directory.
-- A new stamped site file goes into `VERSIONED_ASSETS`; a test fails when `index.html` references a local stamped file that is not listed.
+- A test verifies that every `.css` and `.js` file in `site/` is referenced in `index.html` and stamped.
 - The Barlow fonts in `site/assets/fonts/` are not stamped: replace one by adding a file under a new name.
 
 ## Browser caching
@@ -82,9 +82,9 @@ done
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests                 # production suite, about ten seconds; gates every deploy
+python3 -m unittest discover -s tests                 # production suite, about five seconds; gates every deploy
 python3 -m unittest discover -s tests -k Committed    # its committed-data checks alone, as the bot runs them
-python3 -m unittest discover -s tests/analyses        # analysis suite, about a minute
+python3 -m unittest discover -s tests/analyses        # analysis suite, about ten seconds
 ```
 
 How to write a test, and which suite and tier it belongs to, is in [testing.md](testing.md). No test uses the network.
@@ -92,7 +92,7 @@ How to write a test, and which suite and tier it belongs to, is in [testing.md](
 The production suite's `Committed*` classes check the committed files.
 - They rebuild all three datasets from the committed `archive/` and `season-ratings/`, and fail on any difference from `site/data` other than `generated_at`. Commit a rebuild with every build change.
 - They check the avatar files:
-  - every file in `site/avatars/` is a name `participants.json` gives, or the `-256` copy of one;
+  - every file in `site/avatars/` is a name `participants.json` gives, or a distinct `-256` copy of one (listed in `site/data/avatars-256.json`);
   - a racetime.gg file is a square WebP of at most 128 px (256 px for the copy), read with the stdlib `webp_info`, so the check needs no ImageMagick;
   - a Pokémon file is a PNG, and every `pokemon-*` avatar is a byte copy of its sprite;
   - `assets/pokemon/` holds one square palette PNG of at least 256 pixels for every species from 1 to 1025.
@@ -104,20 +104,19 @@ The production suite's `Committed*` classes check the committed files.
 ## Deployment
 
 - `.github/workflows/pages.yml` runs the production suite and `node --check` on `site/*.js`, then deploys `site/` whenever `main` is pushed, or from **Actions › Deploy GitHub Pages**. Pages must be set to deploy from GitHub Actions.
-- **The deployed copy has no CSS comments.** After the checks, `python scripts/publish_site.py "$RUNNER_TEMP/site"` copies `site/` to the runner's temp directory and removes every comment line from its stylesheets. The comments are a third of the CSS once it is gzipped. Everything else, whitespace included, ships as committed.
+- **The deployed copy has no CSS comments.** After the checks, `python scripts/publish_site.py "$RUNNER_TEMP/site"` copies `site/` to the runner's temp directory (skipping `.DS_Store` and `.claude`) and removes every comment line from its stylesheets. The comments are a third of the CSS once it is gzipped. Everything else, whitespace included, ships as committed.
   - Each CSS comment must have its lines to itself. A comment that shares a line with code fails the publish, and a test in the production suite (`test_publish_site.py`) fails first, so a stylesheet that would break the deploy never reaches it.
   - The `?v=` stamps hash the source, so a change to a comment alone also gives new asset URLs. That does no harm.
   - To preview what ships: `python3 scripts/publish_site.py "$TMPDIR/site" && python3 -m http.server 8000 -d "$TMPDIR/site"`. The output directory must not exist yet.
 - Compression is left to the hosts: GitHub Pages gzips CSS, JS and JSON, and Cloudflare passes that through. A Brotli or zstd setting at Cloudflare would not shrink them, because its on-the-fly levels compress this CSS no better than GitHub's gzip.
 - After the tests pass, their job uploads the Pages artifact; a separate deploy job waits for it, avoiding an immediate artifact lookup that can race the upload.
-- `.github/workflows/analysis-tests.yml` runs the analysis suite on pushes to `main` and on pull requests that change `scripts/`, `tests/analyses/`, `schedule-plan.json` or the workflow itself, weekly against the newest archive (the run that carries the rating monitors), and on demand. It never blocks a deploy.
 
 ### Scheduled data refresh
 
 `.github/workflows/update-data.yml` runs `race_archive.py`, `schedule_archive.py`, `build_stats.py --lock-seasons` and `avatar_mirror.py`, then the production suite's `Committed*` tests (`-k Committed`), the deploy's checks on the archive and the published files. An outside trigger starts it through `workflow_dispatch` about every two hours, a scheduled run at 00:17 UTC is the daily backup, and **Actions › Update race data** starts it by hand. One input, `sync-bios`, off by default and not offered on a manual run, also runs `racer_bios.py` right after the schedule sync.
 
 - It commits to `main` as `YYYY-MM-DD data` when anything under `archive/` or `season-ratings/` changed (a race, schedule, name, avatar or bio file, or a newly locked ledger), or when the site changed.
-- The site changed when the datasets changed beyond `generated_at`, or `site/avatars/` changed, even with no archive change, such as an avatar download that failed last run. The commit then includes `site/data` and `site/avatars`, and the workflow starts **Deploy GitHub Pages** explicitly, because pushes made with `GITHUB_TOKEN` trigger no workflows.
+- The site changed when the datasets changed beyond `generated_at`, or `site/avatars/` or `site/data/avatars-256.json` changed, even with no archive change, such as an avatar download that failed last run. The commit then includes `site/data` and `site/avatars`, and the workflow starts **Deploy GitHub Pages** explicitly, because pushes made with `GITHUB_TOKEN` trigger no workflows.
 - The step "Install ImageMagick for new avatars" runs after the build and before the mirror, with `continue-on-error`. It runs `avatar_mirror.py --pending`, and only when the count is not 0 it installs ImageMagick with apt, checks that `convert -list format` lists WEBP as `rw+` (read, write, multi-frame), and runs the `ConvertAvatar` tests on ImageMagick 6. Most runs have nothing pending and skip the install.
   - A failure there never holds back race data: the mirror skips the downloads with a warning and the next run retries them.
   - A download that fails for good keeps the count above 0, so every run installs ImageMagick again until the avatar changes or the download works.

@@ -2,7 +2,7 @@
 
 - **Purpose:** every race tag, badge, streak, preset statistic, record, fact and claim to fame, and the rule behind each.
 - **Read before:** changing `scripts/highlights.py`. To add, remove or change a badge, follow the `badges` skill in [.claude/skills/badges/SKILL.md](../.claude/skills/badges/SKILL.md).
-- **Code:** `scripts/highlights.py` (thresholds are constants at the top of the module), `scripts/badge_images.py`, `scripts/badge_overrides.py`; badge art in `site/assets/badges/`.
+- **Code:** `scripts/highlights.py` (thresholds are constants at the top of the module), `scripts/badge_images.py`, `scripts/overrides.py`; badge art in `site/assets/badges/`.
 
 `scripts/highlights.py` derives every tag, badge, streak, preset statistic, record, claim to fame and fact in one chronological pass, and `participants.json` publishes the results. Finishers, timed finishers, the winner and provisional racers are as defined under [Entrants](definitions.md#entrants); where a winner is anonymous, winner-dependent tags are skipped. Every tag and badge that reads a rating reads the overall rating.
 
@@ -106,7 +106,7 @@ Each badge records the index of the race that unlocked it. A repeatable badge al
 | Pandamonium | Finish one race in Season 11. | |
 | Badger | Collect 30 badges. | |
 
-A badge is either a counter, which unlocks when a count reaches its target, or a one-race badge, which unlocks on a single result. In the notes below, a **finish** is a finisher's result, and **day**, **week** and **field** are as defined in [definitions.md](definitions.md). Each badge ships an animated image and a still under `site/assets/badges/`; how the page shows them is under [Racer pages](dashboard.md#racer-pages). Browsers keep badge art for 30 days, so art redrawn under the same name can show the old image until then (see [Browser caching](operations.md#browser-caching)).
+A badge is either a counter, which unlocks when a count reaches its target, or a one-race badge, which unlocks on a single result. In the notes below, a **finish** is a finisher's result, and **day**, **week** and **field** are as defined in [definitions.md](definitions.md). Under `site/assets/badges/`, animated badges ship `<id>.webp` and `<id>-still.webp`, while static badges ship `<id>.webp` alone (the page reuses it as its own still); how the page shows them is under [Racer pages](dashboard.md#racer-pages). Browsers keep badge art for 30 days, so art redrawn under the same name can show the old image until then (see [Browser caching](operations.md#browser-caching)).
 
 - **Streak and count badges:** win and finish runs follow the racer's own race sequence across all modes, and a DNF or DQ ends a finish run. The one exception is a DNF in a field of two whose other racer finished: it neither ends the finish run nor counts toward it. A DNF still ends the run when both racers DNF or the other was DQ'd. CenturianV and BlazeIt count finishes. Double D, Quarter Pounder and Full Pounder count wins, in a row or not. On the Ped and Ped Regular use the podium run (finishes that earn a [medal](definitions.md#entrants)), which, unlike the finish run, has no DNF exception. >174 counts every race entered and not won, DNFs included. A mode's count badges count finishes in that mode.
 - **Repeatable badges:** the Repeats column marks the badges a racer can earn again, and the racer's count of each is published. The first time is the unlock, so the recorded race is unchanged. The race of each later earn is published per race as `races[].b` (see [Races](datasets.md#the-three-files)), for the [Inspect race](dashboard.md#inspect-race) page. Everything else counts a badge once: Badger, holder counts and rarity, claims to fame, Badge tags (only the first unlock adds one), Latest badges and the facts.
@@ -144,7 +144,7 @@ A badge is either a counter, which unlocks when a count reaches its target, or a
 
 ### Badges given by hand
 
-`badge-overrides.json` at the repository root gives a racer a badge by hand, such as one the rules missed. It is hand-maintained, like `season-names.json`, and `scripts/badge_overrides.py` reads it:
+`badge-overrides.json` at the repository root gives a racer a badge by hand, such as one the rules missed. It is hand-maintained, like `season-names.json`, and `scripts/overrides.py` reads it:
 
 ```json
 {
@@ -163,7 +163,7 @@ A badge is either a counter, which unlocks when a count reaches its target, or a
 - Badges are recomputed on every build, so deleting an entry takes the badge back, unless its rule unlocks it.
 - A repeatable badge given by hand counts once and never repeats for that racer, because its rule is never checked for them.
 
-`badge_overrides.load` and `badge_overrides.resolve` raise `BadgeOverridesError`, failing the build and naming the entry, unless:
+`overrides.load_badge_overrides` and `overrides.resolve_badge_overrides` raise `BadgeOverridesError`, failing the build and naming the entry, unless:
 
 - The file has exactly the keys `schema_version` (1) and `overrides`, a list.
 - Every entry has exactly the keys `racer`, `badge` and `date`, and may have `note`.

@@ -110,13 +110,14 @@ class BuildCommentsPayloadTests(unittest.TestCase):
         return comment_stats.build_comments_payload(contexts, generated_at=GENERATED_AT)
 
     def test_payload_shape_and_timestamp(self):
-        payload = self.build([context("r/one", [("a", "hi")])])
+        payload = self.build([context("alttpr-ladder/one", [("a", "hi")])])
         self.assertEqual(
             payload,
             {
-                "schema_version": 2,
+                "schema_version": 3,
                 "generated_at": "2026-09-18T00:00:00Z",
-                "races": {"r/one": [["a", "hi", None]]},
+                "users": ["a"],
+                "races": {"one": [[0, "hi"]]},
             },
         )
 
@@ -124,7 +125,8 @@ class BuildCommentsPayloadTests(unittest.TestCase):
         payload = self.build(
             [context("r/one", [("a", "  gg  "), ("b", "   "), ("c", ""), ("d", None)])]
         )
-        self.assertEqual(payload["races"], {"r/one": [["a", "gg", None]]})
+        self.assertEqual(payload["users"], ["a"])
+        self.assertEqual(payload["races"], {"r/one": [[0, "gg"]]})
 
     def test_caps_text_at_500_characters(self):
         payload = self.build([context("r/one", [("a", "x" * 900)])])
@@ -132,10 +134,12 @@ class BuildCommentsPayloadTests(unittest.TestCase):
 
     def test_skips_anonymous_entrants(self):
         payload = self.build([context("r/one", [(None, "ghost"), ("a", "hi")])])
-        self.assertEqual(payload["races"], {"r/one": [["a", "hi", None]]})
+        self.assertEqual(payload["users"], ["a"])
+        self.assertEqual(payload["races"], {"r/one": [[0, "hi"]]})
 
     def test_omits_races_without_comments(self):
         payload = self.build([context("r/one", [("a", None)])])
+        self.assertEqual(payload["users"], [])
         self.assertEqual(payload["races"], {})
 
     def test_keeps_entrant_order_and_orders_races_chronologically(self):
@@ -145,9 +149,10 @@ class BuildCommentsPayloadTests(unittest.TestCase):
                 context("r/early", [("b", "two"), ("a", "one")]),
             ]
         )
+        self.assertEqual(payload["users"], ["a", "b", "z"])
         self.assertEqual(list(payload["races"]), ["r/early", "r/late"])
         self.assertEqual(
-            payload["races"]["r/early"], [["b", "two", None], ["a", "one", None]]
+            payload["races"]["r/early"], [[1, "two"], [0, "one"]]
         )
 
     def test_parses_chest_counts_for_finishers_only(self):
@@ -163,9 +168,10 @@ class BuildCommentsPayloadTests(unittest.TestCase):
                 )
             ]
         )
+        self.assertEqual(payload["users"], ["a", "b", "c"])
         self.assertEqual(
             payload["races"]["r/one"],
-            [["a", "164 CR", 164], ["b", "164 CR", None], ["c", "164 CR", None]],
+            [[0, "164 CR", 164], [1, "164 CR"], [2, "164 CR"]],
         )
 
     def test_rejects_a_race_without_entrants(self):
@@ -185,7 +191,7 @@ class CommittedCommentsTests(unittest.TestCase):
 
     def test_schema_version_and_top_level_keys(self):
         self.assertEqual(
-            set(self.comments), {"schema_version", "generated_at", "races"}
+            set(self.comments), {"schema_version", "generated_at", "users", "races"}
         )
         self.assertEqual(
             self.comments["schema_version"], comment_stats.COMMENTS_SCHEMA_VERSION
@@ -200,15 +206,23 @@ class CommittedCommentsTests(unittest.TestCase):
     def test_races_and_users_exist_in_participants(self):
         race_names = {race["r"] for race in self.participants["races"]}
         player_ids = {player["id"] for player in self.participants["players"]}
-        for race_name, entries in self.comments["races"].items():
-            with self.subTest(race=race_name):
-                self.assertIn(race_name, race_names)
+        users = self.comments["users"]
+        self.assertEqual(users, sorted(set(users)))
+        for user_id in users:
+            self.assertIn(user_id, player_ids)
+        for race_slug, entries in self.comments["races"].items():
+            with self.subTest(race=race_slug):
+                self.assertIn(race_slug, race_names)
                 self.assertTrue(entries)
-                for user_id, text, chests in entries:
-                    self.assertIn(user_id, player_ids)
+                for entry in entries:
+                    self.assertIn(len(entry), (2, 3))
+                    user_idx, text = entry[0], entry[1]
+                    self.assertIsInstance(user_idx, int)
+                    self.assertTrue(0 <= user_idx < len(users))
                     self.assertTrue(text)
                     self.assertLessEqual(len(text), 500)
-                    if chests is not None:
+                    if len(entry) == 3:
+                        chests = entry[2]
                         self.assertIsInstance(chests, int)
                         low, high = comment_stats.CHEST_COUNT_RANGE
                         self.assertTrue(low <= chests <= high)

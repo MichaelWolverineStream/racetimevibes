@@ -1,3 +1,119 @@
+const TopRated = (() => {
+  const AVATAR_SIZE = 36;
+  const MAX_AVATARS = 3;
+  const MAX_NAMED = 2;
+  const RUNNER_UPS = 5;
+  const RUNNER_UP_AVATAR_SIZE = 20;
+
+  let started = false;
+
+  // Tied leaders are already in the main stack, so rank 1 is excluded. Ties break by player index, which is name order.
+  function runnersUpFor(modeId, season) {
+    return [...ratingRanks(modeId, season)]
+      .filter(([, rank]) => rank > 1)
+      .sort((a, b) => a[1] - b[1] || a[0] - b[0])
+      .slice(0, RUNNER_UPS)
+      .map(([playerIndex, rank]) => ({ playerIndex, rank }));
+  }
+
+  function runnersUpStrip(modeId, season) {
+    const runnersUp = runnersUpFor(modeId, season);
+    if (runnersUp.length === 0) {
+      return null;
+    }
+    const strip = element("div", "top-rated__runners-up");
+    for (const { playerIndex, rank } of runnersUp) {
+      const player = participants.players[playerIndex];
+      const text = `#${rank} ${player.name} · ${ratingFor(player, modeId, season).rating}`;
+      const link = element("a", "top-rated__runner-up");
+      link.href = playerHash(player.id, modeId);
+      link.setAttribute("aria-label", text);
+      link.append(UI.avatar(playerIndex, RUNNER_UP_AVATAR_SIZE));
+      UI.markRacers(link, [playerIndex]);
+      bindTooltip(link, text);
+      strip.append(link);
+    }
+    return strip;
+  }
+
+  function namesLine(leaders, modeId) {
+    const names = element("span", "top-rated__names");
+    leaders.slice(0, MAX_NAMED).forEach((playerIndex, position) => {
+      if (position > 0) {
+        names.append(document.createTextNode(" & "));
+      }
+      names.append(UI.racerLink(playerIndex, modeId));
+    });
+    const rest = leaders.slice(MAX_NAMED);
+    if (rest.length > 0) {
+      const more = element("span", "top-rated__more", ` +${rest.length}`);
+      bindTooltip(more, rest.map((playerIndex) => participants.players[playerIndex].name).join(", "));
+      names.append(more);
+    }
+    return names;
+  }
+
+  function tile(modeId, leaders, season) {
+    const overall = modeId === ALL_MODES;
+    const item = element("li", overall ? "top-rated__tile top-rated__tile--overall" : "top-rated__tile");
+    item.style.setProperty("--tile-color", overall ? "var(--gold)" : modeColor(modeId));
+
+    const avatars = element("span", "top-rated__avatars");
+    leaders.slice(0, MAX_AVATARS).forEach((playerIndex) => {
+      avatars.append(UI.markRacers(UI.avatar(playerIndex, AVATAR_SIZE), [playerIndex]));
+    });
+    avatars.append(UI.crown("top-rated__crown"));
+
+    const text = element("div", "top-rated__text");
+    text.append(
+      element("span", "top-rated__label", overall ? "Overall" : modeLabel(modeId)),
+      namesLine(leaders, modeId),
+      element("span", "top-rated__rating", String(ratingFor(participants.players[leaders[0]], modeId, season).rating)),
+    );
+
+    item.append(avatars, text);
+    const runnersUp = runnersUpStrip(modeId, season);
+    if (runnersUp) {
+      item.append(runnersUp);
+    }
+    return item;
+  }
+
+  // One tile per category with someone rated in the season (null: all time).
+  function render(season) {
+    const tiles = [];
+    for (const modeId of ratingCategories()) {
+      const leaders = ratingLeaders(modeId, season);
+      if (leaders.length > 0) {
+        tiles.push(tile(modeId, leaders, season));
+      }
+    }
+    document.getElementById("top-rated-list").replaceChildren(...tiles);
+    return tiles.length;
+  }
+
+  function init() {
+    if (started) {
+      return;
+    }
+    started = true;
+
+    const season = currentSeason();
+    if (season !== null) {
+      const toggle = document.getElementById("top-rated-period");
+      UI.renderToggleGroup(toggle, UI.seasonPeriodChoices(season), false, (allTime) => render(allTime ? null : season));
+      toggle.hidden = false;
+    }
+    if (render(season) === 0) {
+      return;
+    }
+    document.getElementById("top-rated-title").prepend(UI.crown("top-rated__crown top-rated__crown--title"));
+    document.getElementById("top-rated").hidden = false;
+  }
+
+  return { init };
+})();
+
 const Upcoming = (() => {
   const SHOWN = 6;
   const SOON_SECONDS = 3600;
@@ -6,17 +122,6 @@ const Upcoming = (() => {
   let whenFormatter = null;
   let zoneFormatter = null;
   let started = false;
-
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
 
   // "25 min", "3 h 20 min", "2 d 4 h" from whole minutes.
   function span(minutes) {

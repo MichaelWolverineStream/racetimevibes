@@ -387,19 +387,11 @@ def _decisive_pairs(entries: list[Any]) -> list[tuple[int, int]]:
     """
     pairs = []
     for first in range(len(entries)):
-        _player, place_a, status_a, _seconds = entries[first]
         for second in range(first + 1, len(entries)):
-            _player, place_b, status_b, _seconds = entries[second]
-            finished_a = _is_finisher(place_a, status_a)
-            finished_b = _is_finisher(place_b, status_b)
-            if finished_a and finished_b:
-                if place_a < place_b:
-                    pairs.append((first, second))
-                elif place_b < place_a:
-                    pairs.append((second, first))
-            elif finished_a:
+            result = _outcome(entries[first], entries[second])
+            if result == 1.0:
                 pairs.append((first, second))
-            elif finished_b:
+            elif result == 0.0:
                 pairs.append((second, first))
     return pairs
 
@@ -439,33 +431,35 @@ def _logistic_slope(gaps: list[float]) -> float:
 def _score_pairs(
     records: list[JsonObject],
     result: _Ratings,
-    scores: list[list[int]],
+    scores: list[list[int]] | None,
     selected: list[int],
-) -> tuple[PairScore, PairScore]:
-    """Score this rating and racetime's recorded scores on the selected races' pairs."""
+) -> tuple[PairScore, PairScore | None]:
+    """Score this rating (and racetime's recorded scores when supplied) on the selected races."""
     hits = 0.0
     loss = 0.0
     racetime_hits = 0.0
-    gaps = []
+    gaps: list[int] = []
+    count = 0
     for race_index in selected:
         pre = result.pre[race_index]
-        race_scores = scores[race_index]
+        race_scores = scores[race_index] if scores is not None else None
         for winner, loser in _decisive_pairs(records[race_index]["e"]):
             chance = result.win_chance(pre[winner], pre[loser])
             hits += _hit(chance)
             loss -= math.log(chance)
-            gap = race_scores[winner] - race_scores[loser]
-            racetime_hits += 1.0 if gap > 0 else 0.5 if gap == 0 else 0.0
-            gaps.append(gap)
-    count = len(gaps)
+            count += 1
+            if race_scores is not None:
+                gap = race_scores[winner] - race_scores[loser]
+                racetime_hits += 1.0 if gap > 0 else 0.5 if gap == 0 else 0.0
+                gaps.append(gap)
     if not count:
         raise ValueError("The backtest period has no decisive entrant pairs")
+    ours = PairScore(count, hits / count, loss / count)
+    if scores is None:
+        return ours, None
     slope = _logistic_slope(gaps)
     racetime_loss = sum(_softplus(-slope * gap) for gap in gaps) / count
-    return (
-        PairScore(count, hits / count, loss / count),
-        PairScore(count, racetime_hits / count, racetime_loss),
-    )
+    return ours, PairScore(count, racetime_hits / count, racetime_loss)
 
 
 def _backtest_records(
@@ -477,13 +471,10 @@ def _backtest_records(
     Seconds are whole (as `participant_stats` rounds them), which is close enough
     for a backtest.
     """
-    # Imported here, not at module level, so the pipeline can import this module
-    # without an import cycle. Supports both `python3 scripts/ladder_rating.py`
-    # and `from scripts import ladder_rating`.
+    # participant_stats imports this module, so import it at call time.
     try:
-        from scripts import build_stats, participant_stats, race_archive, schedule_archive
+        from scripts import participant_stats, race_archive, schedule_archive
     except ImportError:
-        import build_stats
         import participant_stats
         import race_archive
         import schedule_archive
@@ -493,7 +484,7 @@ def _backtest_records(
     races = [envelope["race"] for envelope in race_archive.load_races(archive_dir)]
     spans = schedule_archive.season_spans(schedule_archive.load_schedule(archive_dir))
     contexts = sorted(
-        build_stats.included_race_contexts(races, spans),
+        schedule_archive.included_race_contexts(races, spans),
         key=lambda context: (context["started_at"], context["race"].get("name") or ""),
     )
     modes = sorted({context["mode"] for context in contexts})
@@ -522,11 +513,7 @@ def _backtest_records(
             {
                 "r": race.get("name"),
                 "m": mode_index[context["mode"]],
-                "mode": context["mode"],
                 "d": context["local_started_at"].date().isoformat(),
-                "h": context["local_started_at"].hour,
-                "n": len(race["entrants"]),
-                "p": None,
                 "e": entries,
             }
         )
@@ -588,8 +575,8 @@ def backtest(archive_dir: Path | None = None) -> BacktestReport:
         tuning=_score_pairs(records, result, scores, tuning),
         winners=winners,
         winners_lost_points=lost,
-        mode_evaluation=_score_pairs(records, mode_result, scores, evaluation)[0],
-        mode_tuning=_score_pairs(records, mode_result, scores, tuning)[0],
+        mode_evaluation=_score_pairs(records, mode_result, None, evaluation)[0],
+        mode_tuning=_score_pairs(records, mode_result, None, tuning)[0],
         mode_winners=mode_winners,
         mode_winners_lost_points=mode_lost,
         veteran_move=veteran_move,

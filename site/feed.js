@@ -21,7 +21,6 @@ const Feed = (() => {
   // Seeds the fact shuffle. Changing it picks a new schedule from today on.
   const FACT_SEED = "fact of the day 2";
   const STATUS_DNF = 1;
-  const STATUS_DQ = 2;
   const PB_LABELS = { pb: "PB", preset_pb: "Preset PB" };
   const SUMMARY_TAGS = [
     ["pb", "PB"],
@@ -49,7 +48,6 @@ const Feed = (() => {
   let started = false;
   let firstNewIndex = 0;
   let racerShown = null;
-  const raceIndexByName = new Map();
   // The race each YOU chip host belongs to, so a racer change refills the chips in place.
   const youRaces = new WeakMap();
   const CELEBRATION_DELAY_MS = 800;
@@ -59,30 +57,16 @@ const Feed = (() => {
   // Race-tag order (docs/highlights.md): the order a celebration is picked in.
   const CELEBRATION_KINDS = ["record", "preset_record", "season_record", "first_win", "upset", "photo", "pb", "preset_pb", "milestone", "badge"];
 
-  function element(tag, className, text = null) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== null) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
   function playerName(playerIndex) {
     return participants.players[playerIndex].name;
   }
 
   function playerLink(playerIndex, className) {
-    const player = participants.players[playerIndex];
-    const link = element("a", className, player.name);
-    link.href = playerHash(player.id, ALL_MODES);
-    return link;
+    return UI.racerLink(playerIndex, ALL_MODES, className);
   }
 
-  function lookupPlayerIndex(userId) {
-    return typeof playerIndexFor === "function" ? playerIndexFor(userId) : playerIndexById.get(userId);
+  function raceIndexFor(raceName) {
+    return raceIndexBySlug.get(raceName.slice(raceName.indexOf("/") + 1));
   }
 
   function modeName(race) {
@@ -94,7 +78,7 @@ const Feed = (() => {
     if (status === 0 && place !== null) {
       return `${ordinal(place)} of ${race.n}`;
     }
-    return status === STATUS_DQ ? "DQ" : "DNF";
+    return status === DQ_STATUS ? "DQ" : "DNF";
   }
 
   // 32-bit FNV-1a, so the fact order is stable for everyone on the same date.
@@ -171,7 +155,7 @@ const Feed = (() => {
 
   function resultPlaceText(entry) {
     const [, place, status] = entry;
-    return status === 0 && place !== null ? ordinal(place) : status === STATUS_DQ ? "DQ" : "DNF";
+    return status === 0 && place !== null ? ordinal(place) : status === DQ_STATUS ? "DQ" : "DNF";
   }
 
   // The viewer's new races, oldest first, each with its result and its overall season rating change.
@@ -445,11 +429,11 @@ const Feed = (() => {
     if (status === 0 && seconds !== null) {
       return UI.time(seconds);
     }
-    return document.createTextNode(status === STATUS_DQ ? "DQ" : status === STATUS_DNF ? "DNF" : "—");
+    return document.createTextNode(status === DQ_STATUS ? "DQ" : status === STATUS_DNF ? "DNF" : "—");
   }
 
   function ratingDeltaNode(raceIndex, entryIndex) {
-    const delta = typeof seasonModeRatingDelta === "function" ? seasonModeRatingDelta(raceIndex, entryIndex) : null;
+    const delta = seasonModeRatingDelta(raceIndex, entryIndex);
     if (delta === null || delta === undefined) {
       return null;
     }
@@ -458,11 +442,7 @@ const Feed = (() => {
     const node =
       rounded === 0
         ? element("span", "points-delta points-delta--flat", "\u00B10")
-        : element(
-            "span",
-            rounded > 0 ? "points-delta points-delta--up" : "points-delta points-delta--down",
-            `${rounded > 0 ? "+" : "\u2212"}${Math.abs(rounded)}`,
-          );
+        : element("span", rounded > 0 ? "points-delta points-delta--up" : "points-delta points-delta--down", UI.signedPoints(rounded));
     const race = participants.races[raceIndex];
     bindTooltip(node, `${seasonFullLabel(race.s)} \u00B7 ${modeLabel(participants.modes[race.m])} rating after this race: ${race.e[entryIndex][7]}`);
     return node;
@@ -518,11 +498,7 @@ const Feed = (() => {
   // Each entrant's comment and chest count live in comments.json, which loads separately, so they fill
   // in once it arrives. A comment is cut to its column, and its tooltip holds the whole of it.
   function fillEntrantComments(race, rows) {
-    const pending = UI.comments();
-    if (!pending) {
-      return;
-    }
-    pending.then((payload) => {
+    UI.comments().then((payload) => {
       const entries = payload && payload.races ? payload.races[race.r] : null;
       const textByUser = new Map((entries || []).map(([userId, text]) => [userId, text]));
       race.e.forEach(([playerIndex, , status, seconds], entryIndex) => {
@@ -564,10 +540,7 @@ const Feed = (() => {
     const arrow = element("span", "feed-row__inspect-arrow", "→");
     arrow.setAttribute("aria-hidden", "true");
     inspect.append(element("span", null, "Inspect race"), arrow);
-    const link = element("a", "feed-row__external", "racetime.gg ↗");
-    link.href = RACE_ROOT + race.r;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+    const link = UI.raceLink(raceIndex, "racetime.gg ↗", "feed-row__external");
     links.append(inspect, link);
     detail.append(entrantsHead(), entrants, links);
     fillEntrantComments(race, entrants);
@@ -618,11 +591,7 @@ const Feed = (() => {
   // The racer's comment and chest count live in comments.json, which loads separately, so they
   // fill in once it arrives. CR and CPH come from the same call as the expanded race's, so they match.
   function fillFocusCells(race, entry, commentCell, chestsCell) {
-    const pending = UI.comments();
-    if (!pending) {
-      return;
-    }
-    pending.then((payload) => {
+    UI.comments().then((payload) => {
       const [playerIndex, , status, seconds] = entry;
       const userId = participants.players[playerIndex].id;
       const entries = payload && payload.races ? payload.races[race.r] : null;
@@ -787,18 +756,18 @@ const Feed = (() => {
     const cutoff = shiftIsoDate(todayInZone(), -HERO_WINDOW_DAYS);
     const all = [];
     Object.entries(payload.races).forEach(([raceName, entries]) => {
-      const raceIndex = raceIndexByName.get(raceName);
+      const raceIndex = raceIndexFor(raceName);
       if (raceIndex === undefined) {
         return;
       }
       entries.forEach(([userId, text]) => {
-        const playerIndex = lookupPlayerIndex(userId);
+        const playerIndex = playerIndexFor(userId);
         if (playerIndex === undefined) {
           return;
         }
         // A racer disqualified from the race never speaks for it in the masthead.
         const entry = participants.races[raceIndex].e.find((candidate) => candidate[0] === playerIndex);
-        if (!entry || entry[2] !== STATUS_DQ) {
+        if (!entry || entry[2] !== DQ_STATUS) {
           all.push({ text, playerIndex, raceIndex });
         }
       });
@@ -824,8 +793,7 @@ const Feed = (() => {
 
   async function renderHero() {
     const host = document.getElementById("comment-hero");
-    const pending = UI.comments();
-    const payload = pending ? await pending : null;
+    const payload = await UI.comments();
     if (!payload || !payload.races) {
       return;
     }
@@ -878,7 +846,7 @@ const Feed = (() => {
 
   // The current season's overall rank movement; all time when the data has no seasons.
   function sidebarRankDeltas() {
-    return typeof ratingRankDeltas === "function" ? ratingRankDeltas(ALL_MODES, currentSeason()) : new Map();
+    return ratingRankDeltas(ALL_MODES, currentSeason());
   }
 
   function activeStreakTexts(playerIndex) {
@@ -948,7 +916,7 @@ const Feed = (() => {
 
   function renderYourRacers(host) {
     const section = sidebarSection("Your racers");
-    const indexes = Following.ids().map(lookupPlayerIndex).filter((index) => index !== undefined);
+    const indexes = Following.ids().map(playerIndexFor).filter((index) => index !== undefined);
     if (!indexes.length) {
       section.appendChild(element("p", "feed-side__empty", "☆ Star a racer to follow them here."));
     } else {
@@ -972,12 +940,12 @@ const Feed = (() => {
     return daily[2] === shiftIsoDate(today, -1) ? " · race today to keep it" : null;
   }
 
-  function youStandingText(player, season) {
+  function youStandingText(player, me, season) {
     const rating = ratingFor(player, ALL_MODES, season);
     if (rating === null) {
       return season === null ? "Unrated" : `No races in ${seasonLabel(season)} yet`;
     }
-    const rank = ratingRank(participants.players.indexOf(player), ALL_MODES, season);
+    const rank = ratingRank(me, ALL_MODES, season);
     const parts = [`#${integerFormatter.format(rank)}`, integerFormatter.format(Math.round(rating.rating))];
     if (season !== null) {
       parts.push(seasonLabel(season));
@@ -1046,7 +1014,7 @@ const Feed = (() => {
       head.appendChild(movement);
     }
     const body = element("div", "feed-you__body");
-    body.append(head, element("p", "feed-you__standing", youStandingText(player, season)));
+    body.append(head, element("p", "feed-you__standing", youStandingText(player, me, season)));
     const hero = element("div", "feed-you__hero");
     hero.append(face, body);
     card.appendChild(hero);
@@ -1132,7 +1100,7 @@ const Feed = (() => {
       return;
     }
     const stored = Store.get("celebrated", null) || {};
-    const afterIndex = stored.race ? (raceIndexByName.get(stored.race) ?? -1) : -1;
+    const afterIndex = stored.race ? (raceIndexFor(stored.race) ?? -1) : -1;
     const moments = celebrationMoments(me, afterIndex);
     const today = todayInZone();
     const featured = featuredToday();
@@ -1590,7 +1558,6 @@ const Feed = (() => {
       return;
     }
     started = true;
-    participants.races.forEach((race, index) => raceIndexByName.set(race.r, index));
     document.getElementById("updates").hidden = false;
     firstNewIndex = findFirstNewIndex(resolveBaseline());
     renderNewSummary();
