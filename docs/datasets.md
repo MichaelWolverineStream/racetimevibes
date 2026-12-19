@@ -26,7 +26,7 @@
   - `races[race].t[tag]` is their best highlight.
   - `bio` is their current racetime.gg bio or `null`, with whitespace runs collapsed to single spaces and cut to 160 characters with "…", at its last word break if that keeps at least half of it.
 
-`comments.json` (`COMMENTS_SCHEMA_VERSION` 3) stores a top-level sorted `users` list and maps each stripped race slug to `{user_index: "text"}` (when no chest count was parsed) or `{user_index: ["text", cr]}` (when a chest count was parsed). `ui.js` expands it on first load.
+`comments.json` (`COMMENTS_SCHEMA_VERSION` 3) stores a top-level sorted `users` list and maps each stripped race slug to a list of `[user_index, "text"]` (when no chest count was parsed) or `[user_index, "text", cr]` (when a chest count was parsed). `ui.js` expands it on first load.
 
 `race-stats.json` (`SCHEMA_VERSION` 16), `participants.json` and `comments.json` each carry a `schema_version`, and the page refuses data whose version it does not expect: it shows "could not be loaded" for the first two, and leaves out the comments and chest counts for `comments.json`. `site/avatars/` holds the mirrored avatar images, with `site/data/avatars-256.json` listing the file names that carry a distinct `-256` copy (see [Avatar mirror](avatars.md#avatar-mirror)). What each of these may contain is fixed by [Privacy](../README.md#privacy).
 
