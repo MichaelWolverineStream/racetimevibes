@@ -697,8 +697,19 @@ select:focus-visible,
 }
 
 .load-status--error {
+  align-content: center;
+  gap: 12px;
+  padding-inline: 16px;
   border-color: var(--red);
   color: var(--red);
+  text-align: center;
+}
+
+/* Two classes, to outrank the borderless toggle button this one starts from. */
+.load-status .load-status__retry {
+  padding-inline: 18px;
+  border: 1px solid var(--line);
+  color: var(--accent);
 }
 
 /* The racer data's status sits under the nav and stands in for every section that waits for that data (they
@@ -709,6 +720,8 @@ select:focus-visible,
 .load-status--page {
   min-height: 100vh;
   min-height: 100svh;
+  /* Packs the error's text and button together; stretched rows would spread them down the panel. */
+  align-content: start;
   align-items: start;
   padding-top: 48px;
 }

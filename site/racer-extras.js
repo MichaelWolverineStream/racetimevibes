@@ -67,10 +67,7 @@ const RacerExtras = (() => {
     chip.setAttribute("aria-hidden", "true");
     button.append(chip, element("span", "player-me__label", "This is me"));
     syncMeButton(button);
-    button.addEventListener("click", () => {
-      const { previous, current } = Me.toggle(player.id);
-      UI.dialogBox(meChangeText(previous, current), { duration: ME_DIALOG_MS });
-    });
+    button.addEventListener("click", () => toggleMe(playerIndex));
     document.querySelector("#player-me").replaceChildren(button);
     if (!meListening) {
       meListening = true;
@@ -84,6 +81,13 @@ const RacerExtras = (() => {
         }
       });
     }
+  }
+
+  // Sets the racer as the viewer, or clears them when they already are, and says so. The home page's invite
+  // (Feed) uses it too.
+  function toggleMe(playerIndex) {
+    const { previous, current } = Me.toggle(participants.players[playerIndex].id);
+    UI.dialogBox(meChangeText(previous, current), { duration: ME_DIALOG_MS });
   }
 
   function syncMeButton(button) {
@@ -128,7 +132,7 @@ const RacerExtras = (() => {
     if (record.meetings === 0) {
       children.push(element("p", "player-versus__meta", [`You've never raced ${them.name}`, chanceText].filter(Boolean).join(" \u00B7 ")));
     } else {
-      children.push(versusDuel(me, playerIndex, record), versusMeta(participants.races[shared.at(-1)], chanceText));
+      children.push(versusDuel(me, playerIndex, record), versusMeta(shared.at(-1), chanceText));
     }
     host.replaceChildren(...children);
     host.hidden = false;
@@ -158,12 +162,10 @@ const RacerExtras = (() => {
     return duel;
   }
 
-  function versusMeta(race, chanceText) {
+  function versusMeta(raceIndex, chanceText) {
+    const race = participants.races[raceIndex];
     const meta = element("p", "player-versus__meta");
-    const date = element("a", "player-versus__last", formatRaceDate(race.d));
-    date.href = RACE_ROOT + race.r;
-    date.target = "_blank";
-    date.rel = "noopener noreferrer";
+    const date = UI.raceLink(raceIndex, formatRaceDate(race.d), "player-versus__last");
     bindTooltip(date, VERSUS_DATE_FORMAT.format(new Date(`${race.d}T00:00:00Z`)));
     meta.append("last met ", date);
     if (chanceText !== null) {
@@ -197,7 +199,7 @@ const RacerExtras = (() => {
       context: [
         { text: modeLabel(participants.modes[race.m]) },
         { text: place },
-        { text: UI.relativeDay(race.d), href: `${RACE_ROOT}${race.r}`, tooltip: formatRaceDate(race.d) },
+        { text: UI.relativeDay(race.d), href: raceHash(comment.raceIndex), tooltip: formatRaceDate(race.d) },
       ],
     });
     if (cut) {
@@ -645,5 +647,5 @@ const RacerExtras = (() => {
     }
   }
 
-  return { render, renderRating, rivals, ratingDays };
+  return { render, renderRating, rivals, ratingDays, toggleMe };
 })();

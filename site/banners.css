@@ -314,6 +314,40 @@
   font-weight: 800;
 }
 
+/* An open room: the link's box stretches over its slot, so the whole slot is the target and wears the ring. */
+.upcoming__slot:has(.upcoming__room) {
+  position: relative;
+}
+
+.upcoming__slot:has(.upcoming__room):hover {
+  background: var(--row-hover);
+}
+
+.upcoming__room {
+  text-decoration: none;
+}
+
+.upcoming__slot:hover .upcoming__room {
+  text-decoration: underline;
+}
+
+.upcoming__room::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  content: "";
+}
+
+.upcoming__room:focus-visible {
+  outline: none;
+}
+
+/* Inset, because the list clips what hangs outside it. */
+.upcoming__room:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+
 .upcoming__mode {
   flex-basis: 100%;
   display: flex;

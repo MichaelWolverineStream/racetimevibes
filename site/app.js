@@ -51,6 +51,15 @@ function svgElement(name, attributes = {}, text = null) {
   return node;
 }
 
+// A dataset that did not load: its status panel says so, with a button that loads the page again.
+function showLoadError(status, text) {
+  const retry = element("button", "mode-toggle__button load-status__retry", "Try again");
+  retry.type = "button";
+  retry.addEventListener("click", () => window.location.reload());
+  status.classList.add("load-status--error");
+  status.replaceChildren(element("span", null, text), retry);
+}
+
 function prefersReducedMotion() {
   return reducedMotionQuery.matches;
 }
@@ -805,8 +814,7 @@ function bindTooltip(target, text) {
       dashboard.hidden = false;
     } catch (error) {
       console.error(error);
-      status.classList.add("load-status--error");
-      status.textContent = "Race statistics could not be loaded. Refresh the generated data and try again.";
+      showLoadError(status, "The ladder data could not be loaded. Give it a moment, then try again.");
     }
   }
 

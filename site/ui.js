@@ -11,6 +11,8 @@ const COMMENTS_URL = "data/comments.json";
 const COMMENTS_SCHEMA_VERSION = 3;
 const PALINDROME_EVENT = "racetimevibes:palindrome";
 const DIALOG_DEFAULT_MS = 3000;
+const PICKER_AVATAR_SIZE = 24;
+const PICKER_MAX_OPTIONS = 8;
 const SPEECH_AVATAR_SIZES = { hero: 56, compact: 28 };
 const TAG_KINDS = new Set(["pb", "preset_pb", "record", "preset_record", "season_record", "first_win", "photo", "upset", "hardest", "milestone", "badge"]);
 // A badge's rarity by the share of racers holding it, rarest first: the first limit the share is
@@ -57,11 +59,10 @@ const UI = (() => {
   }
 
   // Shared link/cell/control helpers used across sections.
+  // A race's own page here (Inspect race). Only the links that say "racetime.gg ↗" open a race there.
   function raceLink(raceIndex, text, className = null) {
     const link = element("a", className, text);
-    link.href = RACE_ROOT + participants.races[raceIndex].r;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+    link.href = raceHash(raceIndex);
     return link;
   }
 
@@ -322,6 +323,164 @@ const UI = (() => {
     syncMark(node, meIndex());
     watchMe();
     return node;
+  }
+
+  // The racers whose name contains the lower-case query: names that start with it first, then name order.
+  function racerMatches(query) {
+    const name = (index) => participants.players[index].name;
+    const starts = (index) => (name(index).toLowerCase().startsWith(query) ? 0 : 1);
+    return participants.players
+      .map((_, index) => index)
+      .filter((index) => matchesQuery(name(index), query))
+      .sort((left, right) => starts(left) - starts(right) || name(left).localeCompare(name(right)));
+  }
+
+  // A racer picker: an ARIA 1.2 combobox. picked() is the racer it stands for, or null; candidates(query) lists
+  // the player indexes to offer, best first, for the typed text in lower case ("" when nothing is typed);
+  // onPick(playerIndex) hears a new pick. className goes on the root, whose stylesheet dresses the input and
+  // sets --picker-accent, the options' tint. The label is for screen readers unless labelClass shows it.
+  function racerPicker({ id, className, label, labelClass = "visually-hidden", listLabel, placeholder, picked, candidates, onPick }) {
+    const root = element("div", `ui-picker ${className}`);
+    const inputId = `${id}-input`;
+    const listId = `${id}-list`;
+    const labelNode = element("label", labelClass, label);
+    labelNode.htmlFor = inputId;
+    const field = element("div", "ui-picker__field");
+    const input = element("input", "ui-picker__input");
+    input.id = inputId;
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = placeholder;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", listId);
+    const caret = element("span", "ui-picker__caret", "▾");
+    caret.setAttribute("aria-hidden", "true");
+    const list = element("ul", "ui-picker__list");
+    list.id = listId;
+    list.hidden = true;
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", listLabel);
+    field.append(input, caret, list);
+    root.append(labelNode, field);
+
+    let options = [];
+    let active = -1;
+
+    function pickedName() {
+      const index = picked();
+      return index === null ? "" : participants.players[index].name;
+    }
+
+    function close() {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      active = -1;
+    }
+
+    // Back to the picked racer's name, or empty, with the list closed.
+    function restore() {
+      input.value = pickedName();
+      close();
+    }
+
+    function setActive(next) {
+      const items = list.children;
+      if (active >= 0 && items[active]) {
+        items[active].setAttribute("aria-selected", "false");
+      }
+      active = next;
+      if (active < 0) {
+        input.removeAttribute("aria-activedescendant");
+        return;
+      }
+      items[active].setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", items[active].id);
+      items[active].scrollIntoView({ block: "nearest" });
+    }
+
+    function choose(playerIndex) {
+      input.value = participants.players[playerIndex].name;
+      close();
+      // The same racer again changes nothing: the input already shows them.
+      if (picked() !== playerIndex) {
+        onPick(playerIndex);
+      }
+    }
+
+    // The typed text as a query; the picked name still standing in the input asks for nothing yet.
+    function query() {
+      const text = input.value.trim();
+      return text === pickedName() ? "" : text.toLowerCase();
+    }
+
+    function open() {
+      options = candidates(query()).slice(0, PICKER_MAX_OPTIONS);
+      list.replaceChildren();
+      active = -1;
+      input.removeAttribute("aria-activedescendant");
+      if (!options.length) {
+        close();
+        return;
+      }
+      options.forEach((playerIndex, position) => {
+        const option = element("li", "ui-picker__option");
+        option.id = `${id}-option-${position}`;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.append(avatar(playerIndex, PICKER_AVATAR_SIZE), element("span", "ui-picker__name", participants.players[playerIndex].name));
+        // mousedown keeps focus in the input, so choosing never blurs it first.
+        option.addEventListener("mousedown", (event) => event.preventDefault());
+        option.addEventListener("click", () => choose(playerIndex));
+        list.appendChild(option);
+      });
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    }
+
+    input.addEventListener("focus", () => {
+      input.select();
+      open();
+    });
+    input.addEventListener("input", open);
+    input.addEventListener("blur", restore);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (list.hidden) {
+          open();
+        }
+        if (!options.length) {
+          return;
+        }
+        // From no highlight, ↓ starts at the first option and ↑ at the last; after that both wrap.
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const start = step === 1 ? 0 : options.length - 1;
+        setActive(active < 0 ? start : (active + step + options.length) % options.length);
+      } else if (event.key === "Enter") {
+        // A typed query with a single match picks it; the racers listed for an empty query never get
+        // picked without a highlight.
+        const only = options.length === 1 && query() !== "" ? options[0] : null;
+        const chosen = active >= 0 ? options[active] : only;
+        if (!list.hidden && chosen !== null && chosen !== undefined) {
+          event.preventDefault();
+          choose(chosen);
+        }
+      } else if (event.key === "Escape") {
+        // The first Escape closes the list; the next one puts the picked name back.
+        if (!list.hidden) {
+          event.preventDefault();
+          close();
+        } else {
+          restore();
+        }
+      }
+    });
+
+    return { root, input, restore, close };
   }
 
   // The locked counter badge the racer is closest to finishing; table order breaks ties.
@@ -861,6 +1020,8 @@ const UI = (() => {
     raceLink,
     racerLink,
     racerCell,
+    racerMatches,
+    racerPicker,
     signedPoints,
     seasonPeriodChoices,
     renderToggleGroup,

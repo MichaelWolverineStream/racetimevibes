@@ -117,6 +117,8 @@ const TopRated = (() => {
 const Upcoming = (() => {
   const SHOWN = 6;
   const SOON_SECONDS = 3600;
+  // racetime.gg opens a ladder race's room this long before its start.
+  const ROOM_OPENS_SECONDS = 1800;
   const REFRESH_MS = 60_000;
   // Built on first use: viewerTimeZone lives in leaderboard.js, which loads after this script.
   let whenFormatter = null;
@@ -171,6 +173,28 @@ const Upcoming = (() => {
     return { season, latest: latest ?? null, slots: ahead.filter((slot) => slot[3] === season).slice(0, SHOWN) };
   }
 
+  // The way into the race: the ladder's page on racetime.gg, which lists its open rooms. No tooltip, as the
+  // strip's next redraw would strand an open one.
+  function roomLink(time, modeName) {
+    const link = element("a", "upcoming__in upcoming__in--soon upcoming__room", "Room open");
+    link.href = RACE_ROOT + RACE_PREFIX.slice(0, -1);
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.dataset.slot = String(time);
+    link.setAttribute("aria-label", `Room open for ${modeName}, on racetime.gg`);
+    return link;
+  }
+
+  function countdownNode(time, seconds, modeName) {
+    if (seconds <= 0) {
+      return element("span", "upcoming__in", startedAgo(-seconds));
+    }
+    if (seconds <= ROOM_OPENS_SECONDS) {
+      return roomLink(time, modeName);
+    }
+    return element("span", seconds < SOON_SECONDS ? "upcoming__in upcoming__in--soon" : "upcoming__in", startsIn(seconds));
+  }
+
   // The title names the zone once; a slot names its own only when it differs, across a daylight-saving change.
   function slotItem([time, modeName, modeIndex], now, titleZone) {
     whenFormatter ??= new Intl.DateTimeFormat("en-US", {
@@ -182,14 +206,10 @@ const Upcoming = (() => {
     const start = new Date(time * 1000);
     const zone = zoneName(start);
     const seconds = time - now / 1000;
-    const hasStarted = seconds <= 0;
-    const item = element("li", hasStarted ? "upcoming__slot upcoming__slot--started" : "upcoming__slot");
+    const item = element("li", seconds <= 0 ? "upcoming__slot upcoming__slot--started" : "upcoming__slot");
     const when = element("time", "upcoming__when", zone === titleZone ? whenFormatter.format(start) : `${whenFormatter.format(start)} ${zone}`);
     when.dateTime = start.toISOString();
-    const countdown = hasStarted
-      ? element("span", "upcoming__in", startedAgo(-seconds))
-      : element("span", seconds < SOON_SECONDS ? "upcoming__in upcoming__in--soon" : "upcoming__in", startsIn(seconds));
-    item.append(when, countdown);
+    item.append(when, countdownNode(time, seconds, modeName));
     const mode = element("span", "upcoming__mode");
     const dot = modeIndex === null ? element("span", "ui-mode-dot ui-mode-dot--none") : UI.modeDot(participants.modes[modeIndex]);
     dot.setAttribute("aria-hidden", "true");
@@ -209,7 +229,13 @@ const Upcoming = (() => {
     const titleZone = zoneName(new Date(slots[0][0] * 1000));
     document.getElementById("upcoming-title").replaceChildren(title(season), element("span", "upcoming__zone", ` · ${titleZone}`));
     const shown = latest ? [latest, ...slots] : slots;
-    document.getElementById("upcoming-list").replaceChildren(...shown.map((slot) => slotItem(slot, now, titleZone)));
+    const list = document.getElementById("upcoming-list");
+    const focusedSlot = list.contains(document.activeElement) ? document.activeElement.dataset.slot : null;
+    list.replaceChildren(...shown.map((slot) => slotItem(slot, now, titleZone)));
+    // The redraw replaced a focused room link; its successor takes the focus back while the room is open.
+    if (focusedSlot) {
+      list.querySelector(`[data-slot="${focusedSlot}"]`)?.focus({ preventScroll: true });
+    }
   }
 
   // Redrawn every minute, so the countdowns tick and a slot that starts becomes the started one.

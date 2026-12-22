@@ -6,9 +6,7 @@ const FaceOff = (() => {
   const CORNER_NAMES = { a: "Red corner", b: "Blue corner" };
   // The largest avatar; faceoff.css sets the shown size per screen width through --faceoff-avatar.
   const AVATAR_SIZE = 128;
-  const OPTION_AVATAR_SIZE = 24;
   const CHIP_AVATAR_SIZE = 20;
-  const MAX_OPTIONS = 8;
   const MAX_SUGGESTIONS = 5;
   // Keeps a corner's bubble to about three lines; the whole comment shows on hover or tap.
   const BUBBLE_MAX_LENGTH = 140;
@@ -109,179 +107,41 @@ const FaceOff = (() => {
     navigate(next);
   }
 
-  // ---- Pickers: each corner's nameplate is an ARIA 1.2 combobox ----
+  // ---- Pickers: each corner's nameplate is a racer picker (UI.racerPicker) ----
 
   function candidates(side, query) {
     const taken = shown[other(side)];
     if (!query) {
       return Following.ids()
         .map((id) => playerIndexFor(id))
-        .filter((index) => index !== undefined && index !== taken)
-        .slice(0, MAX_OPTIONS);
+        .filter((index) => index !== undefined && index !== taken);
     }
-    const found = [];
-    participants.players.forEach((racer, index) => {
-      if (index !== taken && matchesQuery(racer.name, query)) {
-        found.push(index);
-      }
-    });
-    // Names that start with the query come first, then everything else in name order.
-    const starts = (index) => (player(index).name.toLowerCase().startsWith(query) ? 0 : 1);
-    found.sort((left, right) => starts(left) - starts(right) || player(left).name.localeCompare(player(right).name));
-    return found.slice(0, MAX_OPTIONS);
+    return UI.racerMatches(query).filter((index) => index !== taken);
   }
 
   function createPicker(side) {
-    const root = element("div", `faceoff-picker faceoff-${side}`);
-    root.style.gridArea = `pick-${side}`;
-    const inputId = `faceoff-input-${side}`;
-    const listId = `faceoff-list-${side}`;
-    const label = element("label", "visually-hidden", `${CORNER_NAMES[side]} racer`);
-    label.htmlFor = inputId;
-    const field = element("div", "faceoff-picker__field");
-    const input = element("input", "faceoff-picker__input");
-    input.id = inputId;
-    input.type = "text";
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    input.placeholder = "Pick a racer";
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-expanded", "false");
-    input.setAttribute("aria-controls", listId);
-    const caret = element("span", "faceoff-picker__caret", "▾");
-    caret.setAttribute("aria-hidden", "true");
-    field.append(input, caret);
-    const list = element("ul", "faceoff-picker__list");
-    list.id = listId;
-    list.hidden = true;
-    list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", `${CORNER_NAMES[side]} racers`);
-    root.append(label, field, list);
-
-    let options = [];
-    let active = -1;
-
-    function pickedName() {
-      return shown[side] === null ? "" : player(shown[side]).name;
-    }
-
-    function close() {
-      list.hidden = true;
-      input.setAttribute("aria-expanded", "false");
-      input.removeAttribute("aria-activedescendant");
-      active = -1;
-    }
-
-    // Back to the picked racer's name, or empty, with the list closed.
-    function restore() {
-      input.value = pickedName();
-      close();
-    }
-
-    function setActive(next) {
-      const items = list.children;
-      if (active >= 0 && items[active]) {
-        items[active].setAttribute("aria-selected", "false");
-      }
-      active = next;
-      if (active < 0) {
-        input.removeAttribute("aria-activedescendant");
-        return;
-      }
-      items[active].setAttribute("aria-selected", "true");
-      input.setAttribute("aria-activedescendant", items[active].id);
-      items[active].scrollIntoView({ block: "nearest" });
-    }
-
-    function choose(playerIndex) {
-      input.value = player(playerIndex).name;
-      close();
-      // The same racer again leaves the hash as it is, which fires nothing: the input already shows them.
-      if (shown[side] !== playerIndex) {
-        pick(side, playerIndex);
-      }
-    }
-
-    // The typed text as a query; the picked name still standing in the input asks for nothing yet.
-    function query() {
-      const text = input.value.trim();
-      return text === pickedName() ? "" : text.toLowerCase();
-    }
-
-    function open() {
-      options = candidates(side, query());
-      list.replaceChildren();
-      active = -1;
-      input.removeAttribute("aria-activedescendant");
-      if (!options.length) {
-        close();
-        return;
-      }
-      options.forEach((playerIndex, position) => {
-        const option = element("li", "faceoff-picker__option");
-        option.id = `faceoff-option-${side}-${position}`;
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", "false");
-        option.append(UI.avatar(playerIndex, OPTION_AVATAR_SIZE), element("span", "faceoff-picker__name", player(playerIndex).name));
-        // mousedown keeps focus in the input, so choosing never blurs it first.
-        option.addEventListener("mousedown", (event) => event.preventDefault());
-        option.addEventListener("click", () => choose(playerIndex));
-        list.appendChild(option);
-      });
-      list.hidden = false;
-      input.setAttribute("aria-expanded", "true");
-    }
-
-    input.addEventListener("focus", () => {
-      input.select();
-      open();
+    const picker = UI.racerPicker({
+      id: `faceoff-${side}`,
+      className: `faceoff-picker faceoff-${side}`,
+      label: `${CORNER_NAMES[side]} racer`,
+      listLabel: `${CORNER_NAMES[side]} racers`,
+      placeholder: "Pick a racer",
+      picked: () => shown[side],
+      candidates: (query) => candidates(side, query),
+      onPick: (playerIndex) => pick(side, playerIndex),
     });
-    input.addEventListener("input", open);
-    input.addEventListener("blur", restore);
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        if (list.hidden) {
-          open();
-        }
-        if (!options.length) {
-          return;
-        }
-        // From no highlight, ↓ starts at the first option and ↑ at the last; after that both wrap.
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        const start = step === 1 ? 0 : options.length - 1;
-        setActive(active < 0 ? start : (active + step + options.length) % options.length);
-      } else if (event.key === "Enter") {
-        // A typed query with a single match picks it; the followed racers listed for an empty query never
-        // get picked without a highlight.
-        const only = options.length === 1 && query() !== "" ? options[0] : null;
-        const chosen = active >= 0 ? options[active] : only;
-        if (!list.hidden && chosen !== null && chosen !== undefined) {
-          event.preventDefault();
-          choose(chosen);
-        }
-      } else if (event.key === "Escape") {
-        // The first Escape closes the list; the next one puts the picked name back.
-        if (!list.hidden) {
-          event.preventDefault();
-          close();
-        } else {
-          restore();
-        }
-      }
-    });
+    picker.root.style.gridArea = `pick-${side}`;
 
     // A route change shows its pair in the input, unless someone is typing there. An empty corner facing a
     // picked racer asks for a challenger.
     function sync() {
-      input.placeholder = shown[side] === null && shown[other(side)] !== null ? "Pick a challenger" : "Pick a racer";
-      if (document.activeElement !== input) {
-        restore();
+      picker.input.placeholder = shown[side] === null && shown[other(side)] !== null ? "Pick a challenger" : "Pick a racer";
+      if (document.activeElement !== picker.input) {
+        picker.restore();
       }
     }
 
-    return { root, sync, close };
+    return { root: picker.root, sync, close: picker.close };
   }
 
   // ---- Skeleton: the hero grid is built once, so a picker keeps focus while its pair changes ----
@@ -518,12 +378,8 @@ const FaceOff = (() => {
       bits.unshift(pluralize(record.draws, "draw"));
     }
     detail.append(`${bits.join(" · ")} · last met `);
-    const last = participants.races[facts.shared.at(-1)];
-    const link = element("a", null, formatRaceDate(last.d));
-    link.href = `${RACE_ROOT}${last.r}`;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    detail.append(link);
+    const last = facts.shared.at(-1);
+    detail.append(UI.raceLink(last, formatRaceDate(participants.races[last].d)));
     spine.append(detail);
     const lead = Math.sign(record.wins - record.losses);
     const wins = (side, count, leading) => {
@@ -838,7 +694,7 @@ const FaceOff = (() => {
       context: [
         { text: placeText(entry) },
         { text: modeLabel(participants.modes[race.m]) },
-        { text: UI.relativeDay(race.d), href: `${RACE_ROOT}${race.r}`, tooltip: formatRaceDate(race.d) },
+        { text: UI.relativeDay(race.d), href: raceHash(raceIndex), tooltip: formatRaceDate(race.d) },
       ],
     });
     speech.classList.add("faceoff-speech", `faceoff-speech--${side}`);

@@ -52,6 +52,12 @@ const Feed = (() => {
   const youRaces = new WeakMap();
   const CELEBRATION_DELAY_MS = 800;
   const CELEBRATION_MS = 5000;
+  // Set by the invite's "Just visiting", which hides it in this browser for good.
+  const VISITING_KEY = "visiting";
+  // The same for this visit, when full storage would not take it.
+  let justVisiting = false;
+  // Whether the collapsible sidebar was left open.
+  const SIDEBAR_KEY = "sidebar";
   const RECAP_PLACES_SHOWN = 6;
   const RECAP_TIP_RACES = 8;
   // Race-tag order (docs/highlights.md): the order a celebration is picked in.
@@ -540,8 +546,11 @@ const Feed = (() => {
     const arrow = element("span", "feed-row__inspect-arrow", "→");
     arrow.setAttribute("aria-hidden", "true");
     inspect.append(element("span", null, "Inspect race"), arrow);
-    const link = UI.raceLink(raceIndex, "racetime.gg ↗", "feed-row__external");
-    links.append(inspect, link);
+    const external = element("a", "feed-row__external", "racetime.gg ↗");
+    external.href = RACE_ROOT + race.r;
+    external.target = "_blank";
+    external.rel = "noopener noreferrer";
+    links.append(inspect, external);
     detail.append(entrantsHead(), entrants, links);
     fillEntrantComments(race, entrants);
     return detail;
@@ -565,19 +574,24 @@ const Feed = (() => {
     return { key: date.slice(0, 7), label: monthFormatter.format(new Date(`${date}T00:00:00Z`)).toUpperCase() };
   }
 
+  // The dot of a race added since the last visit; empty, but still a cell of the row, for any other race.
+  function newDot(raceIndex) {
+    const dot = element("span", "feed-row__new");
+    if (raceIndex >= firstNewIndex) {
+      dot.classList.add("feed-row__new--visible");
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", "New");
+    }
+    return dot;
+  }
+
   // The home feed's row: the race and its winner.
   function winnerCells(race, raceIndex) {
-    const newDot = element("span", "feed-row__new");
-    if (raceIndex >= firstNewIndex) {
-      newDot.classList.add("feed-row__new--visible");
-      newDot.setAttribute("role", "img");
-      newDot.setAttribute("aria-label", "New");
-    }
     const { cell: winner, winner: winnerEntry } = winnerCell(race);
     const time = element("span", "feed-row__time");
     time.appendChild(winnerEntry && winnerEntry[3] !== null ? UI.time(winnerEntry[3]) : document.createTextNode("—"));
     return [
-      newDot,
+      newDot(raceIndex),
       element("span", "feed-row__hour", fullHour(viewerDateHour(race.u).hour)),
       modeCell(race),
       presetCell(race),
@@ -786,7 +800,7 @@ const Feed = (() => {
       { text: playerName(playerIndex) },
       { text: modeLabel(modeName(race)) },
       { text: entry ? placeText(race, entry) : "DNF" },
-      { text: UI.relativeDay(race.d), href: RACE_ROOT + race.r, tooltip: formatRaceDate(race.d) },
+      { text: UI.relativeDay(race.d), href: raceHash(raceIndex), tooltip: formatRaceDate(race.d) },
     ];
     return UI.speech(shortText, { playerIndex, size: "hero", context });
   }
@@ -867,12 +881,17 @@ const Feed = (() => {
     return texts;
   }
 
+  // -1 for a racer with no race.
+  function latestRaceIndex(playerIndex) {
+    return (raceIndexesByPlayer[playerIndex] ?? []).at(-1) ?? -1;
+  }
+
   function latestResultText(playerIndex) {
-    const raceIndexes = raceIndexesByPlayer[playerIndex];
-    if (!raceIndexes || !raceIndexes.length) {
+    const raceIndex = latestRaceIndex(playerIndex);
+    if (raceIndex < 0) {
       return null;
     }
-    const race = participants.races[raceIndexes.at(-1)];
+    const race = participants.races[raceIndex];
     const entry = race.e.find((candidate) => candidate[0] === playerIndex);
     return [placeText(race, entry), modeLabel(modeName(race)), UI.relativeDay(race.d)].join(" · ");
   }
@@ -904,7 +923,11 @@ const Feed = (() => {
     body.appendChild(head);
     const latest = latestResultText(playerIndex);
     if (latest) {
-      body.appendChild(element("p", "feed-racer__meta", latest));
+      const meta = element("p", "feed-racer__meta", latest);
+      if (latestRaceIndex(playerIndex) >= firstNewIndex) {
+        meta.prepend(newDot(latestRaceIndex(playerIndex)));
+      }
+      body.appendChild(meta);
     }
     const streaks = activeStreakTexts(playerIndex);
     if (streaks.length) {
@@ -916,7 +939,11 @@ const Feed = (() => {
 
   function renderYourRacers(host) {
     const section = sidebarSection("Your racers");
-    const indexes = Following.ids().map(playerIndexFor).filter((index) => index !== undefined);
+    // Whoever raced last comes first.
+    const indexes = Following.ids()
+      .map(playerIndexFor)
+      .filter((index) => index !== undefined)
+      .sort((a, b) => latestRaceIndex(b) - latestRaceIndex(a) || playerName(a).localeCompare(playerName(b)));
     if (!indexes.length) {
       section.appendChild(element("p", "feed-side__empty", "☆ Star a racer to follow them here."));
     } else {
@@ -988,13 +1015,51 @@ const Feed = (() => {
     return line;
   }
 
-  // The first sidebar section: the viewer's standing, streak, next rank and closest badge. It fills its own
-  // host, so a racer change never re-renders the sidebar; hidden while nobody is set.
+  // The You card's place while nobody is set: which racer is the viewer? A pick is the racer page's "This is
+  // me", and the ME_EVENT it fires puts the You card here instead.
+  function inviteCard(host) {
+    const section = sidebarSection("You");
+    const card = element("div", "feed-you feed-you--invite");
+    const chip = element("span", "feed-you__chip", "1P");
+    chip.setAttribute("aria-hidden", "true");
+    const picker = UI.racerPicker({
+      id: "invite",
+      className: "feed-you__picker",
+      label: "Which racer are you?",
+      labelClass: "feed-you__ask",
+      listLabel: "Racers",
+      placeholder: "Start typing a name",
+      picked: () => null,
+      candidates: (query) => (query ? UI.racerMatches(query) : []),
+      onPick: (playerIndex) => {
+        RacerExtras.toggleMe(playerIndex);
+        host.querySelector(".feed-you__name")?.focus({ preventScroll: true });
+      },
+    });
+    const visiting = element("button", "feed-you__visiting", "Just visiting");
+    visiting.type = "button";
+    visiting.addEventListener("click", () => {
+      justVisiting = true;
+      Store.set(VISITING_KEY, true);
+      renderYouCard(host);
+      // The button is gone, so focus carries on at the next stop in the sidebar.
+      host.parentElement.querySelector('a[href]:not([tabindex="-1"]), button')?.focus({ preventScroll: true });
+    });
+    card.append(chip, element("p", "feed-you__pitch", "No Moon Pearl yet!"), picker.root, visiting);
+    section.appendChild(card);
+    return section;
+  }
+
+  // The first sidebar section: the viewer's standing, streak, next rank and closest badge, or the invite while
+  // nobody is set. It fills its own host, so a racer change never re-renders the sidebar.
   function renderYouCard(host) {
     const me = meIndex();
-    host.hidden = me === null;
+    host.hidden = me === null && (justVisiting || Store.get(VISITING_KEY, false));
     host.replaceChildren();
     if (me === null) {
+      if (!host.hidden) {
+        host.appendChild(inviteCard(host));
+      }
       return;
     }
     const player = participants.players[me];
@@ -1379,10 +1444,7 @@ const Feed = (() => {
       since.append(document.createTextNode(" · "), element("span", "feed-spotlight__streak", text));
     });
 
-    const when = element("a", "feed-spotlight__when", UI.relativeDay(race.d));
-    when.href = RACE_ROOT + race.r;
-    when.target = "_blank";
-    when.rel = "noopener noreferrer";
+    const when = UI.raceLink(raceIndex, UI.relativeDay(race.d), "feed-spotlight__when");
     bindTooltip(when, formatRaceDate(race.d));
     const highlight = element("p", "feed-spotlight__highlight");
     highlight.append(UI.tag(description.kind, highlightLabel(tag, race), description.detail, description.rarity), when);
@@ -1547,9 +1609,15 @@ const Feed = (() => {
   function bindSidebarToggle() {
     const layout = document.getElementById("updates-layout");
     const toggle = document.getElementById("updates-sidebar-toggle");
-    toggle.addEventListener("click", () => {
-      const open = layout.classList.toggle("updates-layout--open");
+    function setOpen(open) {
+      layout.classList.toggle("updates-layout--open", open);
       toggle.setAttribute("aria-expanded", String(open));
+    }
+    setOpen(Store.get(SIDEBAR_KEY, false));
+    toggle.addEventListener("click", () => {
+      const open = !layout.classList.contains("updates-layout--open");
+      setOpen(open);
+      Store.set(SIDEBAR_KEY, open);
     });
   }
 

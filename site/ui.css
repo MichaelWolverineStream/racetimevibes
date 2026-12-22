@@ -327,6 +327,63 @@ tr:focus-within .follow-star--row,
   }
 }
 
+/* Racer picker (UI.racerPicker): the field and its list of racers. Each use dresses the input and the caret
+   and sets --picker-accent, the options' tint. */
+.ui-picker__field {
+  position: relative;
+}
+
+.ui-picker__list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  left: 0;
+  max-height: 320px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border: 2px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 4px 4px 0 var(--rule);
+}
+
+.ui-picker__option {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 36px;
+  padding: 5px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.ui-picker__option[aria-selected="true"] {
+  background: color-mix(in srgb, var(--picker-accent) 16%, var(--panel));
+}
+
+@media (hover: hover) {
+  .ui-picker__option:hover {
+    background: color-mix(in srgb, var(--picker-accent) 10%, var(--panel));
+  }
+}
+
+@media (pointer: coarse) {
+  .ui-picker__option {
+    min-height: 44px;
+  }
+}
+
+.ui-picker__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ui-time {
   font-variant-numeric: tabular-nums;
 }

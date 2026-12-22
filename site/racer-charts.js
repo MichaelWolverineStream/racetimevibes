@@ -879,13 +879,7 @@ function renderPlayerViolins(playerIndex, modeId, stats) {
 }
 
 function raceDateLink([, , raceIndex]) {
-  const race = participants.races[raceIndex];
-  const link = document.createElement("a");
-  link.href = `${RACE_ROOT}${race.r}`;
-  link.target = "_blank";
-  link.rel = "noreferrer";
-  link.textContent = formatRaceDate(race.d);
-  return link;
+  return UI.raceLink(raceIndex, formatRaceDate(participants.races[raceIndex].d));
 }
 
 // Every preset the racer entered, with their own results. A sort redraws only the table.

@@ -167,17 +167,14 @@
 
 /* The nameplate is the picker. Above the later bands, so its list is never covered while they animate. */
 .faceoff-picker {
+  --picker-accent: var(--corner);
   position: relative;
   z-index: 3;
   width: min(100%, 360px);
   margin-top: 18px;
 }
 
-.faceoff-picker__field {
-  position: relative;
-}
-
-.faceoff-picker__input {
+.faceoff-picker .ui-picker__input {
   display: block;
   width: 100%;
   padding: 2px 26px 4px;
@@ -194,72 +191,27 @@
   text-transform: uppercase;
 }
 
-.faceoff-picker__input::placeholder {
+.faceoff-picker .ui-picker__input::placeholder {
   color: var(--muted);
   font-size: var(--text-xl);
 }
 
-.faceoff-picker__input:hover {
+.faceoff-picker .ui-picker__input:hover {
   background: color-mix(in srgb, var(--corner) 7%, transparent);
 }
 
-.faceoff-picker__input:focus-visible {
+.faceoff-picker .ui-picker__input:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 4px;
 }
 
-.faceoff-picker__caret {
+.faceoff-picker .ui-picker__caret {
   position: absolute;
   right: 4px;
   bottom: 9px;
   color: var(--muted);
   font-size: var(--text-md);
   pointer-events: none;
-}
-
-.faceoff-picker__list {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  left: 0;
-  max-height: 320px;
-  margin: 0;
-  padding: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  list-style: none;
-  border: 2px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--panel);
-  box-shadow: 4px 4px 0 var(--rule);
-}
-
-.faceoff-picker__option {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 36px;
-  padding: 5px 8px;
-  border-radius: var(--radius);
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.faceoff-picker__option[aria-selected="true"] {
-  background: color-mix(in srgb, var(--corner) 16%, var(--panel));
-}
-
-@media (hover: hover) {
-  .faceoff-picker__option:hover {
-    background: color-mix(in srgb, var(--corner) 10%, var(--panel));
-  }
-}
-
-.faceoff-picker__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .faceoff-rate {
@@ -881,12 +833,8 @@
   }
 }
 
-/* Touch screens: roomier options and chips. */
+/* Touch screens: roomier chips. */
 @media (pointer: coarse) {
-  .faceoff-picker__option {
-    min-height: 44px;
-  }
-
   .faceoff-chip {
     min-height: 34px;
   }
@@ -911,11 +859,11 @@
     font-size: 4rem;
   }
 
-  .faceoff-picker__input {
+  .faceoff-picker .ui-picker__input {
     font-size: var(--text-xl);
   }
 
-  .faceoff-picker__input::placeholder {
+  .faceoff-picker .ui-picker__input::placeholder {
     font-size: var(--text-lg);
   }
 
@@ -965,16 +913,16 @@
 
   /* 20px, so iOS never zooms the page when a nameplate is focused. The caret gives its room to the name:
      the underlined nameplate is the cue on a phone. */
-  .faceoff-picker__input {
+  .faceoff-picker .ui-picker__input {
     padding-inline: 2px;
     font-size: var(--text-lg);
   }
 
-  .faceoff-picker__input::placeholder {
+  .faceoff-picker .ui-picker__input::placeholder {
     font-size: var(--text-md);
   }
 
-  .faceoff-picker__caret {
+  .faceoff-picker .ui-picker__caret {
     display: none;
   }
 

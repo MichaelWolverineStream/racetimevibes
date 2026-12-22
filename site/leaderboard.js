@@ -47,6 +47,8 @@ let raceIndexBySlug = new Map();
 let currentView = null;
 // window.scrollY when the board was last left for a racer page; null until then.
 let boardScrollY = null;
+// The racer page a race was last opened from, and how it looked: stepping back to it returns there (showPlayer).
+let playerLeft = null;
 
 const DEFAULT_LEADERBOARD_SORT = { key: "rating", direction: "desc" };
 const leaderboardState = {
@@ -1329,13 +1331,7 @@ function headToHeadColumns(playerIndex) {
       label: "Last met",
       sortValue: (row) => row.lastRaceIndex,
       render: (cell, row) => {
-        const race = participants.races[row.lastRaceIndex];
-        const link = document.createElement("a");
-        link.href = `${RACE_ROOT}${race.r}`;
-        link.target = "_blank";
-        link.rel = "noreferrer";
-        link.textContent = formatRaceDate(race.d);
-        cell.appendChild(link);
+        cell.appendChild(UI.raceLink(row.lastRaceIndex, formatRaceDate(participants.races[row.lastRaceIndex].d)));
       },
     },
     {
@@ -1481,15 +1477,17 @@ function renderRacerRating(playerIndex) {
   runFeature("RacerExtras.renderRating", () => RacerExtras.renderRating(playerIndex, playerState.mode));
 }
 
-// origin is the view this history entry was reached from (entryOrigin).
-function showPlayer(playerIndex, modeId, isInitial, origin) {
+// origin is the view this history entry was reached from (entryOrigin). revisited says the entry was shown
+// before: stepping back from a race to the entry that opened it finds the page's place, sorting and search again.
+function showPlayer(playerIndex, modeId, isInitial, origin, revisited) {
   const wasPlayer = currentView && currentView.kind === "player";
+  const resuming = revisited && currentView?.kind === "race" && playerLeft?.raceIndex === currentView.index
+    && playerLeft.index === playerIndex && playerLeft.originHash === origin?.hash;
   playerState.mode = modeId;
   if (!wasPlayer || currentView.index !== playerIndex) {
-    playerState.sort = null;
-    playerState.presetSort = null;
-    playerState.query = "";
-    document.querySelector("#player-search").value = "";
+    const { sort, presetSort, query, search } = resuming ? playerLeft : { sort: null, presetSort: null, query: "", search: "" };
+    Object.assign(playerState, { sort, presetSort, query });
+    document.querySelector("#player-search").value = search;
   }
   setPlayerBack(origin);
   if (!isInitial && currentView?.kind === "leaderboard") {
@@ -1503,13 +1501,18 @@ function showPlayer(playerIndex, modeId, isInitial, origin) {
   renderPlayerView(playerIndex);
   renderPlayerCharts(playerIndex);
   document.title = `${participants.players[playerIndex].name} · ${BASE_TITLE}`;
-  if (!isInitial && (!wasPlayer || currentView.index !== playerIndex)) {
+  if (!isInitial && !resuming && (!wasPlayer || currentView.index !== playerIndex)) {
     focusHeading("#player-name");
   }
-  currentView = { kind: "player", index: playerIndex };
+  currentView = { kind: "player", index: playerIndex, origin };
   renderRacerExtras(playerIndex);
   renderRacerResults(playerIndex);
   renderRacerRating(playerIndex);
+  // Last, once the page has its full height again.
+  if (resuming) {
+    window.scrollTo(0, playerLeft.scrollY);
+    document.querySelector("#player-name").focus({ preventScroll: true });
+  }
 }
 
 // The origins a racer page steps back to (bindBackLinks), with the back link's label for each.
@@ -1560,11 +1563,23 @@ function leaveFaceOff() {
 }
 
 // A race on a page of its own (Inspect race). origin is the view this history entry was reached from
-// (entryOrigin): ← Back steps back to it, or opens the board when there is none.
-function showRace(raceIndex, isInitial, origin) {
+// (entryOrigin): ← Back steps back to it, or opens the board when there is none. The place left is saved only
+// for a race just opened: on Back and Forward (revisited) the browser has already scrolled for the race by now.
+function showRace(raceIndex, isInitial, origin, revisited) {
   const wasSameRace = currentView?.kind === "race" && currentView.index === raceIndex;
-  if (!isInitial && currentView?.kind === "leaderboard") {
+  if (!revisited && currentView?.kind === "leaderboard") {
     boardScrollY = window.scrollY;
+  } else if (!revisited && currentView?.kind === "player") {
+    playerLeft = {
+      index: currentView.index,
+      originHash: currentView.origin?.hash,
+      raceIndex,
+      scrollY: window.scrollY,
+      sort: playerState.sort,
+      presetSort: playerState.presetSort,
+      query: playerState.query,
+      search: document.querySelector("#player-search").value,
+    };
   }
   // The href names the destination for a new tab; a plain click is handled in bindBackLinks.
   document.querySelector("#race-back").href = origin?.hash ?? "./";
@@ -1642,6 +1657,8 @@ function route(isInitial, { toTop = false } = {}) {
     return;
   }
   const target = parseRoute();
+  // Read before entryOrigin stamps a new entry.
+  const revisited = Boolean(history.state && "origin" in history.state);
   const origin = entryOrigin(isInitial, target);
   if (target && target.kind === "faceoff") {
     // An unknown racer leaves their corner empty, and the same racer twice keeps only the red corner.
@@ -1652,13 +1669,13 @@ function route(isInitial, { toTop = false } = {}) {
   // An unknown race falls back to the board, as an unknown racer does.
   const raceIndex = target?.kind === "race" ? raceIndexBySlug.get(target.slug) : undefined;
   if (raceIndex !== undefined) {
-    showRace(raceIndex, isInitial, origin);
+    showRace(raceIndex, isInitial, origin, revisited);
     return;
   }
   const playerIndex = target?.kind === "player" ? playerIndexById.get(target.id) : undefined;
   if (target && playerIndex !== undefined) {
     const mode = participants.modes.includes(target.mode) ? target.mode : ALL_MODES;
-    showPlayer(playerIndex, mode, isInitial, origin);
+    showPlayer(playerIndex, mode, isInitial, origin, revisited);
     return;
   }
   showLeaderboard(isInitial, toTop);
@@ -1894,8 +1911,7 @@ async function loadParticipants() {
     runFeature("EasterEggs.init", () => EasterEggs.init());
   } catch (error) {
     console.error(error);
-    status.classList.add("load-status--error");
-    status.textContent = "Racer statistics could not be loaded. Refresh the generated data and try again.";
+    showLoadError(status, "The racers could not be loaded. Give it a moment, then try again.");
   }
 }
 
