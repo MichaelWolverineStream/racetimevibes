@@ -943,8 +943,9 @@ def compute(
         mode_name = modes[mode]
         preset_name = presets[rec["p"]]["n"] if rec["p"] is not None else None
         race_ordinal = date.fromisoformat(rec["d"]).toordinal()
-        # Elapsed seconds, so a daylight saving change never stretches a window.
-        started = rec["started_at"].timestamp()
+        # Elapsed seconds, rounded to the minute: a daylight saving change never stretches
+        # a window, and the bot's sub-second start delay never decides one.
+        started = round(rec["started_at"].timestamp() / 60) * 60
         day_races[rec["d"]] += 1
 
         # Winner and runner-up (identified, finishing).
@@ -1106,9 +1107,10 @@ def compute(
                     ):
                         state.beaten[other[0]] += 1
                         state.max_beaten = max(state.max_beaten, state.beaten[other[0]])
-                # Records come in start order, so the window stays sorted.
+                # Records come in start order, so the window stays sorted. A finish that
+                # starts exactly RANDO_SICKO_HOURS after the oldest still fits.
                 state.window_starts.append(started)
-                while started - state.window_starts[0] >= RANDO_SICKO_HOURS * 3600:
+                while started - state.window_starts[0] > RANDO_SICKO_HOURS * 3600:
                     state.window_starts.popleft()
                 state.best_window_finishes = max(
                     state.best_window_finishes, len(state.window_starts)

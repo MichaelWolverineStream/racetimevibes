@@ -1204,22 +1204,31 @@ class BadgeTests(unittest.TestCase):
         self.assertEqual(run(races(4))["players"][0]["progress"]["rando_sicko"], 4)
         self.assertEqual(self.badges(races(5))["rando_sicko"], 4)
 
-    def test_rando_sicko_window_is_under_24_hours(self):
-        def races(last_hour, last_minute):
+    def test_rando_sicko_window_spans_up_to_24_hours_to_the_minute(self):
+        def races(last_minute, last_delay):
             first = [record([done(0, 1, 3000.0)], hour=h) for h in range(12, 16)]
-            last = record([done(0, 1, 3000.0)], day=1, hour=last_hour, minute=last_minute)
+            last = record([done(0, 1, 3000.0)], day=1, hour=12, minute=last_minute)
+            last["started_at"] += last_delay
             return first + [last]
 
-        result = run(races(12, 0))
-        self.assertNotIn("rando_sicko", result["players"][0]["badges"])
-        self.assertEqual(result["players"][0]["progress"]["rando_sicko"], 4)
-        self.assertEqual(self.badges(races(11, 59))["rando_sicko"], 4)
+        for last_minute, last_delay, fits in (
+            (0, timedelta(0), True),
+            (0, timedelta(milliseconds=131), True),
+            (1, timedelta(0), False),
+        ):
+            with self.subTest(last_minute=last_minute, last_delay=last_delay):
+                result = run(races(last_minute, last_delay))["players"][0]
+                if fits:
+                    self.assertEqual(result["badges"]["rando_sicko"], 4)
+                else:
+                    self.assertNotIn("rando_sicko", result["badges"])
+                    self.assertEqual(result["progress"]["rando_sicko"], 4)
 
     def test_rando_sicko_window_counts_elapsed_hours_across_daylight_saving(self):
-        # Clocks spring forward at 02:00 on 2026-03-08 (day 7): Sunday 03:00 is 23 hours
-        # after Saturday 03:00.
+        # Clocks spring forward at 02:00 on 2026-03-08 (day 7): Sunday 04:00 is 24 elapsed
+        # hours after Saturday 03:00, though 25 on the wall clock.
         records = [record([done(0, 1, 3000.0)], day=6, hour=h) for h in (3, 4, 5, 6)]
-        records.append(record([done(0, 1, 3000.0)], day=7, hour=3))
+        records.append(record([done(0, 1, 3000.0)], day=7, hour=4))
         self.assertEqual(self.badges(records)["rando_sicko"], 4)
 
     def test_rando_sicko_does_not_count_a_dnf(self):
